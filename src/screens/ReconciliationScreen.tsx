@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, Pressable, Image, ScrollView } from 'react-nati
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { IconButton } from '../components/ui/IconButton';
 import { useMenu } from '../context/MenuContext';
+import { useRouter } from 'expo-router';
 
 // Иконки
 const iconCard = require('../assets/icon-card.png'); // Иконка карты
@@ -16,6 +17,7 @@ const ACCOUNTS = [
 
 export const ReconciliationScreen: React.FC = () => {
   const { openMenu } = useMenu();
+  const router = useRouter();
 
   return (
     // Убрали LinearGradient, теперь просто View с фоном #F6F8FC
@@ -74,13 +76,15 @@ export const ReconciliationScreen: React.FC = () => {
               <Text style={styles.primaryButtonText}>Учесть разницу</Text>
             </Pressable>
             
-            <Pressable style={styles.secondaryButton}>
+            <Pressable style={styles.secondaryButton}
+              onPress={() => router.navigate('/')}>
               <Text style={styles.secondaryButtonText}>Перейти в таблицу</Text>
             </Pressable>
           </View>
 
           {/* Нижняя кнопка (Отмена) */}
-          <Pressable style={styles.cancelButton}>
+          <Pressable style={styles.cancelButton}
+            onPress={() => router.back()}>
             <Text style={styles.cancelButtonText}>Отмена</Text>
           </Pressable>
         </View>
