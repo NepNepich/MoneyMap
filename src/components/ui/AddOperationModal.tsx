@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Modal, Pressable, TouchableWithoutFeedback, TextInput, Image } from 'react-native';
 import { CalendarModal } from './CalendarModal';
 import { CustomRegularityModal } from './CustomRegularityModal';
+import { parseAmountToKopeyks, formatKopecks } from '../../utils/money';
 
 const iconCalendarSmall = require('../../assets/icon-calendar-green.png');
 const iconChevronRight = require('../../assets/icon-chevron-right.png');
@@ -30,6 +31,7 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
   const [comment, setComment] = useState('');
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(initialDate);
+  const [amountError, setAmountError] = useState('');
   const [isCalendarVisible, setIsCalendarVisible] = useState(false);
   
   const [regularity, setRegularity] = useState('Каждый месяц');
@@ -40,6 +42,7 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
   if (visible) {
     setComment('');
     setAmount('');
+    setAmountError('');
     setDate(initialDate);
     setIsFact(initialIsFact);
     setIsRegularityOpen(false);
@@ -47,10 +50,27 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
 }, [visible, initialDate, initialIsFact]);
 
   const handleSave = () => {
-    if (!amount.trim()) return;
-    onSave({ amount, comment, isFact, date, regularity });
+    const kopecks = parseAmountToKopeyks(amount);
+
+    if (kopecks === null || kopecks <= 0) {
+      setAmountError(
+        'Введите сумму больше нуля, не более двух знаков после запятой'
+      );
+      return;
+    }
+
+    setAmountError('');
+
+    onSave({
+      amount: formatKopecks(kopecks),
+      comment,
+      isFact,
+      date,
+      regularity,
+    });
+
     onClose();
-  };
+};
 
   const handleSelectRegularity = (option: string) => {
     if (option === 'Настраиваемый') {
@@ -149,14 +169,23 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
                 )}
 
                 <Text style={styles.inputLabel}>Сумма, ₽</Text>
-                <TextInput 
-                  style={styles.input} 
-                  value={amount} 
-                  onChangeText={setAmount} 
-                  keyboardType="numeric" 
-                  placeholder="Введите сумму" 
+                <TextInput
+                  style={styles.input}
+                  value={amount}
+                  onChangeText={(text) => {
+                    setAmount(text);
+                    setAmountError('');
+                  }}
+                  keyboardType="decimal-pad"
+                  placeholder="Введите сумму"
                   placeholderTextColor="rgba(118, 112, 112, 0.5)"
                 />
+
+                {amountError !== '' && (
+                  <Text style={{ color: '#BD4E4E', marginBottom: 12 }}>
+                    {amountError}
+                  </Text>
+                )}
 
                 <View style={styles.actions}>
                   <Pressable style={styles.cancelButton} onPress={onClose}>

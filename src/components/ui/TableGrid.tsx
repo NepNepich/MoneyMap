@@ -5,6 +5,8 @@ import { EditOperationModal } from './EditOperationModal';
 import { AddOperationModal } from './AddOperationModal';
 import { LoanModal } from './LoanModal';
 import { DepositModal } from './DepositModal';
+import { parseAmountToKopeyks, formatKopecks } from '../../utils/money';
+
 
 interface TableGridProps {
   startDate: Date;
@@ -127,8 +129,23 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
     
     if (relevantOps.length === 0) return '—';
     
-    const total = relevantOps.reduce((acc, op) => acc + parseFloat(op.amount.replace(/[^\d.-]/g, '')), 0);
-    return total.toFixed(2).replace('.00', '');
+    let totalKopecks = 0;
+
+    for (const operation of relevantOps) {
+      const kopecks = parseAmountToKopeyks(operation.amount);
+
+      if (kopecks === null) {
+        return 'Ошибка суммы';
+      }
+
+      totalKopecks += kopecks;
+
+      if (!Number.isSafeInteger(totalKopecks)) {
+        return 'Сумма слишком велика';
+      }
+    }
+
+    return formatKopecks(totalKopecks).replace('.', ',');
   };
 
   // 3. Цвет текста в зависимости от типа и значения

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Modal, Pressable, TouchableWithoutFeedback, TextInput } from 'react-native';
+import { parseAmountToKopeyks, formatKopecks } from '../../utils/money';
 
 interface EditOperationModalProps {
   visible: boolean;
@@ -28,19 +29,31 @@ export const EditOperationModal: React.FC<EditOperationModalProps> = ({
 }) => {
   const [comment, setComment] = useState('');
   const [amount, setAmount] = useState('');
+  const [amountError, setAmountError] = useState('');
 
   // Очищаем поля при открытии, чтобы они были пустыми (как вы просили ранее)
   useEffect(() => {
     if (visible) {
-      setComment('');
-      setAmount('');
+      setComment(initialData?.comment ?? '');
+      setAmount(initialData?.amount ?? '');
+      setAmountError('');
     }
-  }, [visible]);
+  }, [visible, initialData?.amount, initialData?.comment]);
 
   const handleSave = () => {
-    onSave(amount, comment);
-    onClose();
-  };
+  const kopecks = parseAmountToKopeyks(amount);
+
+  if (kopecks === null || kopecks <= 0) {
+    setAmountError(
+      'Введите сумму больше нуля, не более двух знаков после запятой'
+    );
+    return;
+  }
+
+  setAmountError('');
+  onSave(formatKopecks(kopecks), comment);
+  onClose();
+};
 
   return (
     <Modal visible={visible} transparent={true} animationType="fade">
@@ -79,14 +92,23 @@ export const EditOperationModal: React.FC<EditOperationModalProps> = ({
               />
 
               <Text style={styles.inputLabel}>Сумма, ₽</Text>
-              <TextInput 
-                style={styles.input} 
-                value={amount} 
-                onChangeText={setAmount} 
-                keyboardType="numeric" 
-                placeholder="Введите новую сумму" // СЕРЫЙ ТЕКСТ
+              <TextInput
+                style={styles.input}
+                value={amount}
+                onChangeText={(text) => {
+                  setAmount(text);
+                  setAmountError('');
+                }}
+                keyboardType="decimal-pad"
+                placeholder="Введите сумму"
                 placeholderTextColor="rgba(118, 112, 112, 0.5)"
               />
+
+              {amountError !== '' && (
+                <Text style={{ color: '#BD4E4E', marginBottom: 12 }}>
+                  {amountError}
+                </Text>
+              )}
 
               <View style={styles.actions}>
                 <Pressable style={styles.cancelButton} onPress={onClose}>
@@ -106,7 +128,7 @@ export const EditOperationModal: React.FC<EditOperationModalProps> = ({
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.4)', justifyContent: 'center', alignItems: 'center' },
-  container: { width: 320, height: 400, backgroundColor: '#FFFFFF', borderRadius: 20, padding: 20, borderWidth: 1, borderColor: '#D9D9D9' },
+  container: { width: 320, backgroundColor: '#FFFFFF', borderRadius: 20, padding: 20, borderWidth: 1, borderColor: '#D9D9D9' },
   title: { fontSize: 18, fontWeight: '600', color: '#000000', marginBottom: 12 },
   divider: { height: 1, backgroundColor: 'rgba(0, 0, 0, 0.15)', marginBottom: 16 },
   infoRow: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 10, marginBottom: 16 },
