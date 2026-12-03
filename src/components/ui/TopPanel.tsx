@@ -11,23 +11,28 @@ const iconLayers = require('../../assets/icon-layers.png');
 const iconChevron = require('../../assets/icon-chevron.png');
 
 interface TopPanelProps {
+  selectedDate: Date;
+  isFact: boolean;
+  viewType: 'Неделя' | 'Месяц' | 'Квартал' | 'Год';
   onMenuPress: () => void;
-  onDateChange?: (date: Date) => void;
-  onViewChange?: (viewType: 'Неделя' | 'Месяц' | 'Квартал' | 'Год') => void;
-  onIsFactChange?: (isFact: boolean) => void;
+  onDateChange: (date: Date) => void;
+  onViewChange: (viewType: 'Неделя' | 'Месяц' | 'Квартал' | 'Год') => void;
+  onIsFactChange: (isFact: boolean) => void;
 }
 
 const PLANS = ['План на отпуск', 'Накопления', 'На машину'];
 
-export const TopPanel: React.FC<TopPanelProps> = ({ 
-  onMenuPress, onDateChange, onViewChange, onIsFactChange 
+export const TopPanel: React.FC<TopPanelProps> = ({
+  selectedDate,
+  isFact,
+  viewType,
+  onMenuPress,
+  onDateChange,
+  onViewChange,
+  onIsFactChange,
 }) => {
   const [isCalendarVisible, setIsCalendarVisible] = useState(false);
   const [isViewTypeVisible, setIsViewTypeVisible] = useState(false);
-  const [isFact, setIsFact] = useState(true);
-  const [viewType, setViewType] = useState<
-  'Неделя' | 'Месяц' | 'Квартал' | 'Год'
->('Месяц');
   
   const [isPlanOpen, setIsPlanOpen] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState('Основной план');
@@ -57,7 +62,12 @@ export const TopPanel: React.FC<TopPanelProps> = ({
           <Pressable style={styles.buttonWideLeft} onPress={() => setIsCalendarVisible(true)}>
             <View style={styles.buttonContent}>
               <Image source={iconCalendar} style={styles.icon} resizeMode="contain" />
-              <Text style={styles.filterText}>Ноябрь 2026</Text>
+              <Text style={styles.filterText}>
+              {selectedDate.toLocaleDateString('ru-RU', {
+                month: 'long',
+                year: 'numeric',
+              })}
+            </Text>
             </View>
             <Image source={iconChevron} style={styles.chevronIcon} resizeMode="contain" />
           </Pressable>
@@ -75,7 +85,7 @@ export const TopPanel: React.FC<TopPanelProps> = ({
             <Pressable 
               style={[
                 styles.buttonWideLeft, 
-                { width: '100%' }, // <--- ДОБАВИТЬ ЭТО
+                { width: '100%' },
                 isPlanOpen && styles.buttonWideActive
               ]} 
               onPress={() => setIsPlanOpen(!isPlanOpen)}
@@ -94,7 +104,11 @@ export const TopPanel: React.FC<TopPanelProps> = ({
             {isPlanOpen && (
               <View style={styles.dropdownContainer}>
                 {PLANS.map((plan) => (
-                  <Pressable key={plan} style={styles.planItem} onPress={() => handleSelectPlan(plan)}>
+                  <Pressable 
+                    key={plan} 
+                    style={styles.planItem} 
+                    onPress={() => onIsFactChange(!isFact)}
+                    >
                     <Text style={styles.planItemText}>{plan}</Text>
                   </Pressable>
                 ))}
@@ -114,7 +128,7 @@ export const TopPanel: React.FC<TopPanelProps> = ({
             )}
           </View>
 
-          <Pressable style={styles.buttonNarrowRight} onPress={() => setIsFact(!isFact)}>
+          <Pressable style={styles.buttonNarrowRight} onPress={() => onIsFactChange(!isFact)}>
             <Text style={styles.filterText}>{isFact ? 'Факт' : 'План'}</Text>
           </Pressable>
         </View>
@@ -148,8 +162,7 @@ export const TopPanel: React.FC<TopPanelProps> = ({
         currentValue={viewType}
         onSelect={(v) => {
           const newViewType = v as typeof viewType;
-          setViewType(newViewType);
-          onViewChange?.(newViewType);
+          onViewChange(newViewType);
         }}
       />      
       <AddPlanModal 

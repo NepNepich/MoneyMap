@@ -15,8 +15,11 @@ export const TableScreen: React.FC = () => {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={styles.container}>
-        <TopPanel 
-          onMenuPress={openMenu} 
+        <TopPanel
+          selectedDate={selectedDate}
+          isFact={isFact}
+          viewType={viewType}
+          onMenuPress={openMenu}
           onDateChange={setSelectedDate}
           onViewChange={setViewType}
           onIsFactChange={setIsFact}
