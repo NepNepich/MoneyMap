@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { IconButton } from '../components/ui/IconButton';
 import { useMenu } from '../context/MenuContext';
+import { useRouter } from 'expo-router';
 
 // Иконки для кнопок (скачайте из Figma)
 const iconImport = require('../assets/icon-import.png'); // Стрелка вверх из коробки
@@ -11,6 +12,8 @@ const iconExport = require('../assets/icon-export.png'); // Стрелка вн�
 
 export const ImportExportScreen: React.FC = () => {
   const { openMenu } = useMenu();
+  const router = useRouter();
+  
 
   return (
     <LinearGradient
@@ -34,7 +37,10 @@ export const ImportExportScreen: React.FC = () => {
         <Text style={styles.subtitle}>Выберите действие</Text>
 
         {/* Кнопка "Импорт из банка" */}
-        <Pressable style={styles.actionButton}>
+        <Pressable
+          style={styles.actionButton}
+          onPress={() => router.push('/import')}
+        >
           <View style={styles.iconContainer}>
             <Image source={iconImport} style={styles.icon} resizeMode="contain" />
           </View>
@@ -45,7 +51,10 @@ export const ImportExportScreen: React.FC = () => {
         </Pressable>
 
         {/* Кнопка "Экспорт данных" */}
-        <Pressable style={styles.actionButton}>
+        <Pressable
+          style={styles.actionButton}
+          onPress={() => router.push('/export')}
+        >
           <View style={styles.iconContainer}>
             <Image source={iconExport} style={styles.icon} resizeMode="contain" />
           </View>
