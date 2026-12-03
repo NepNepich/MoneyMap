@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { IconButton } from '../components/ui/IconButton';
 import { useMenu } from '../context/MenuContext';
+import { useRouter } from 'expo-router';
 
 // Иконки (используем те же, что и раньше)
 const iconUpload = require('../assets/icon-import.png');
@@ -27,6 +28,7 @@ export const ImportScreen: React.FC = () => {
   const { openMenu } = useMenu();
   const [selectedBank, setSelectedBank] = useState('Сбербанк');
   const [isBankListVisible, setIsBankListVisible] = useState(false);
+  const router = useRouter();
 
   return (
     <LinearGradient
@@ -40,7 +42,8 @@ export const ImportScreen: React.FC = () => {
         {/* Шапка */}
         <View style={styles.header}>
           <View style={styles.headerLeft}>
-            <Pressable style={styles.backButton}>
+            <Pressable style={styles.backButton}
+              onPress={() => router.back()}>
               <Image source={iconArrowLeft} style={styles.backIcon} resizeMode="contain" />
             </Pressable>
             <Text style={styles.title}>Импорт из банка</Text>

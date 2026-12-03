@@ -5,6 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { IconButton } from '../components/ui/IconButton';
 import { useMenu } from '../context/MenuContext';
 import { CalendarModal } from '../components/ui/CalendarModal';
+import { useRouter } from 'expo-router';
 
 const iconArrowLeft = require('../assets/icon-arrow-left.png');
 const iconCalendar= require('../assets/icon-calendar.png');
@@ -22,6 +23,7 @@ export const ExportScreen: React.FC = () => {
   const [isPlanListVisible, setIsPlanListVisible] = useState(false);
   const [isFormatListVisible, setIsFormatListVisible] = useState(false);
   const [isCalendarVisible, setIsCalendarVisible] = useState(false);
+  const router = useRouter();
 
   return (
     <LinearGradient
@@ -34,7 +36,8 @@ export const ExportScreen: React.FC = () => {
         
         <View style={styles.header}>
           <View style={styles.headerLeft}>
-            <Pressable style={styles.backButton}>
+            <Pressable style={styles.backButton} 
+              onPress={() => router.back()}>
               <Image source={iconArrowLeft} style={styles.backIcon} resizeMode="contain" />
             </Pressable>
             <Text style={styles.title}>Экспорт данных</Text>
