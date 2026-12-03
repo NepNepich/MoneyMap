@@ -161,8 +161,9 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'ÐœÐ
         .filter(op => {
           const opDate = new Date(op.date);
           return (
-            op.articleId === selectedCell.articleId && 
-            opDate >= selectedCell.startDate && 
+            op.articleId === selectedCell.articleId &&
+            op.isFact === isFact &&
+            opDate >= selectedCell.startDate &&
             opDate <= selectedCell.endDate
           );
         })
