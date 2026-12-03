@@ -13,14 +13,20 @@ interface AddOperationModalProps {
   visible: boolean;
   onClose: () => void;
   articleName: string;
+  initialIsFact?: boolean;
   initialDate: string;
   onSave: (data: { amount: string; comment: string; isFact: boolean; date: string; regularity?: string }) => void;
 }
 
 export const AddOperationModal: React.FC<AddOperationModalProps> = ({
-  visible, onClose, articleName, initialDate, onSave
+  visible,
+  onClose,
+  articleName,
+  initialDate,
+  initialIsFact = true,
+  onSave,
 }) => {
-  const [isFact, setIsFact] = useState(true);
+  const [isFact, setIsFact] = useState(initialIsFact);
   const [comment, setComment] = useState('');
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(initialDate);
@@ -31,14 +37,14 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
   const [isCustomRegularityVisible, setIsCustomRegularityVisible] = useState(false);
 
   useEffect(() => {
-    if (visible) {
-      setComment('');
-      setAmount('');
-      setDate(initialDate);
-      setIsFact(true);
-      setIsRegularityOpen(false);
-    }
-  }, [visible, initialDate]);
+  if (visible) {
+    setComment('');
+    setAmount('');
+    setDate(initialDate);
+    setIsFact(initialIsFact);
+    setIsRegularityOpen(false);
+  }
+}, [visible, initialDate, initialIsFact]);
 
   const handleSave = () => {
     if (!amount.trim()) return;

@@ -316,6 +316,7 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'ÐœÐ
           visible={isAddVisible}
           onClose={() => setIsAddVisible(false)}
           articleName={selectedCell.articleName}
+          initialIsFact={isFact}
           initialDate={`${selectedCell.startDate.getDate()}.${selectedCell.startDate.getMonth() + 1}`}
           onSave={handleAddOperation}
         />
