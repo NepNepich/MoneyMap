@@ -23,10 +23,16 @@ interface TableGridProps {
   startDate: Date;
   viewType?: 'Неделя' | 'Месяц' | 'Квартал' | 'Год';
   isFact?: boolean;
+  planName: string;
 }
 
 
-export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'Месяц', isFact = true }) => {
+export const TableGrid: React.FC<TableGridProps> = ({
+   startDate,
+   viewType = 'Месяц',
+   isFact = true,
+   planName,
+  }) => {
   
   const {
     operations,
@@ -109,9 +115,10 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
     const relevantOps = operations.filter(op => {
       const opDate = new Date(op.date);
       return (
-        op.articleId === articleId && 
-        op.isFact === showFact && 
-        opDate >= colStart && 
+        (op.planName ?? 'Основной план') === planName &&
+        op.articleId === articleId &&
+        op.isFact === showFact &&
+        opDate >= colStart &&
         opDate <= colEnd
       );
     });
@@ -167,6 +174,7 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
         .filter(op => {
           const opDate = new Date(op.date);
           return (
+            (op.planName ?? 'Основной план') === planName &&
             op.articleId === selectedCell.articleId &&
             op.isFact === isFact &&
             opDate >= selectedCell.startDate &&
@@ -175,6 +183,7 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
         })
         .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
     : [];
+
 
 
 const handleAddOperation = (data: {
@@ -197,10 +206,12 @@ const handleAddOperation = (data: {
     comment: data.comment,
     isFact: data.isFact,
     regularity: data.regularity,
+    planName: planName,
   });
 
   setIsAddVisible(false);
 };
+
 
 
   // 7. Открытие окна редактирования

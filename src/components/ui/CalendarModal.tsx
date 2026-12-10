@@ -11,9 +11,9 @@ const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', '�
 
 export const CalendarModal: React.FC<CalendarModalProps> = ({ visible, onClose, onSave }) => {
   // Состояние текущего отображаемого месяца (начинаем с Ноября 2026)
-  const [viewDate, setViewDate] = useState(new Date(2026, 10, 1)); 
+  const [viewDate, setViewDate] = useState(new Date); 
   // Состояние выбранной даты
-  const [selectedDate, setSelectedDate] = useState<Date | null>(new Date(2026, 10, 8));
+  const [selectedDate, setSelectedDate] = useState<Date | null>(new Date);
 
   const year = viewDate.getFullYear();
   const month = viewDate.getMonth();

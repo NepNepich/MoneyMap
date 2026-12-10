@@ -30,19 +30,38 @@ export interface Operation {
   comment: string;
   isFact: boolean;
   regularity?: string;
+  planName?: string;
 }
 
 type NewOperation = Omit<Operation, 'id'>;
 
+export interface Operation {
+  id: string;
+  articleId: string;
+  date: string;
+  amount: string;
+  comment: string;
+  isFact: boolean;
+  regularity?: string;
+  planName?: string;
+}
+
+
 interface OperationsContextType {
   operations: Operation[];
-  addOperation: (operation: NewOperation) => void;
+
+  addOperation: (
+    operation: Omit<Operation, 'id'>
+  ) => void;
+
   updateOperation: (
     id: string,
     data: Pick<Operation, 'amount' | 'comment'>
   ) => void;
+
   deleteOperation: (id: string) => void;
 }
+
 
 const OperationsContext =
   createContext<OperationsContextType | undefined>(undefined);
