@@ -445,7 +445,7 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
         onClose={() => setIsCalendarVisible(false)}
         onSave={(newDate) => {
           setDate(
-            `${newDate.getDate()}.${newDate.getMonth() + 1}`
+            `${newDate.getDate()}.${newDate.getMonth() + 1}.${newDate.getFullYear()}`
           );
         }}
       />
@@ -585,7 +585,7 @@ const styles = StyleSheet.create({
   },
 
   dateInput: {
-    width: 94,
+    width: 145,
     height: 31,
     backgroundColor: '#E5F0ED',
     borderWidth: 1,

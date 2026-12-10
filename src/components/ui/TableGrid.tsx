@@ -7,6 +7,17 @@ import { LoanModal } from './LoanModal';
 import { DepositModal } from './DepositModal';
 import { parseAmountToKopeyks, formatKopecks } from '../../utils/money';
 
+import {
+  articles,
+  useOperations,
+  toIsoDate,
+} from '../../context/OperationsContext';
+
+import type {
+  Operation,
+} from '../../context/OperationsContext';
+
+
 
 interface TableGridProps {
   startDate: Date;
@@ -14,39 +25,17 @@ interface TableGridProps {
   isFact?: boolean;
 }
 
-// Базовый список статей
-const articles = [
-  { id: '1', name: 'Доходы', type: 'header' },
-  { id: '2', name: 'Подработка', type: 'row' },
-  { id: '3', name: 'Взятие займа', type: 'row' },
-  { id: '4', name: 'Баланс', type: 'balance' },
-  { id: '5', name: 'Расходы', type: 'header_expense' },
-  { id: '6', name: 'Еда', type: 'row' },
-  { id: '7', name: 'Транспорт', type: 'row' },
-  { id: '8', name: 'Аренда', type: 'row' },
-  { id: '9', name: 'Интернет', type: 'row' },
-  { id: '10', name: 'Мобильная связь', type: 'row' },
-  { id: '11', name: 'Развлечения', type: 'row' },
-  { id: '12', name: 'Депозиты', type: 'deposit' },
-];
-
-// Интерфейс операции
-interface Operation {
-  id: string;
-  articleId: string;
-  date: string; // YYYY-MM-DD
-  amount: string;
-  comment: string;
-  isFact: boolean;
-}
 
 export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'Месяц', isFact = true }) => {
-  // Мок-данные (в будущем придут от интегратора)
-  const [operations, setOperations] = useState<Operation[]>([
-    { id: '1', articleId: '3', date: '2026-11-01', amount: '1 000', comment: 'Первый займ', isFact: false },
-    { id: '2', articleId: '3', date: '2026-11-08', amount: '1 000', comment: 'Второй займ', isFact: true },
-    { id: '3', articleId: '6', date: '2026-11-08', amount: '5056', comment: 'Продукты', isFact: false },
-  ]);
+  
+  const {
+    operations,
+    addOperation,
+    updateOperation,
+    deleteOperation,
+  } = useOperations();
+
+  
 
   // Состояния для модальных окон
   const [isHistoryVisible, setIsHistoryVisible] = useState(false);
@@ -187,26 +176,32 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
         .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
     : [];
 
-  // 6. Добавление новой операции
-  const handleAddOperation = (data: { amount: string; comment: string; isFact: boolean; date: string }) => {
-    if (!selectedCell) return;
-    
-    const [day, month] = data.date.split('.');
-    const year = selectedCell.startDate.getFullYear();
-    const dateForDb = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
 
-    const newOp: Operation = {
-      id: Date.now().toString(),
-      articleId: selectedCell.articleId,
-      date: dateForDb,
-      amount: data.amount,
-      comment: data.comment,
-      isFact: data.isFact,
-    };
-    
-    setOperations(prev => [...prev, newOp]);
-    setIsAddVisible(false);
-  };
+const handleAddOperation = (data: {
+  amount: string;
+  comment: string;
+  isFact: boolean;
+  date: string;
+  articleName: string;
+  regularity?: string;
+}) => {
+  if (!selectedCell) return;
+
+  addOperation({
+    articleId: selectedCell.articleId,
+    date: toIsoDate(
+      data.date,
+      selectedCell.startDate.getFullYear()
+    ),
+    amount: data.amount,
+    comment: data.comment,
+    isFact: data.isFact,
+    regularity: data.regularity,
+  });
+
+  setIsAddVisible(false);
+};
+
 
   // 7. Открытие окна редактирования
   const handleEditClick = (opId: string) => {
@@ -218,17 +213,26 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
   };
 
   // 8. Сохранение отредактированной операции
-  const handleSaveEdit = (newAmount: string, newComment: string) => {
+  
+  const handleSaveEdit = (
+    newAmount: string,
+    newComment: string
+  ) => {
     if (!editingOperation) return;
-    setOperations(prev => prev.map(op => 
-      op.id === editingOperation.id ? { ...op, amount: newAmount, comment: newComment } : op
-    ));
+
+    updateOperation(editingOperation.id, {
+      amount: newAmount,
+      comment: newComment,
+    });
   };
 
+
   // 9. Удаление операции
+
   const handleDeleteOperation = (opId: string) => {
-    setOperations(prev => prev.filter(op => op.id !== opId));
+    deleteOperation(opId);
   };
+
 
   return (
     <>
@@ -334,7 +338,7 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
           onClose={() => setIsAddVisible(false)}
           articleName={selectedCell.articleName}
           initialIsFact={isFact}
-          initialDate={`${selectedCell.startDate.getDate()}.${selectedCell.startDate.getMonth() + 1}`}
+          initialDate={`${selectedCell.startDate.getDate()}.${selectedCell.startDate.getMonth() + 1}.${selectedCell.startDate.getFullYear()}`}
           onSave={handleAddOperation}
         />
       )}

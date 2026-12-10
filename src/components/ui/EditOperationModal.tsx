@@ -80,7 +80,7 @@ export const EditOperationModal: React.FC<EditOperationModalProps> = ({
                 </View>
               </View>
 
-              <View style={styles.divider} /> {/* ЕЩЕ ОДНА ПОЛОСКА (если нужно) */}
+              <View style={styles.divider} />{/* ЕЩЕ ОДНА ПОЛОСКА (если нужно) */}
 
               <Text style={styles.inputLabel}>Комментарий</Text>
               <TextInput 
