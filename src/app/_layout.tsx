@@ -12,6 +12,7 @@ import {
 import { MenuProvider } from '../context/MenuContext';
 import { OperationsProvider } from '../context/OperationsContext';
 import { GlobalMenu } from '../components/GlobalMenu';
+import { AccountsProvider } from '../context/AccountsContext';
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({
@@ -31,14 +32,17 @@ export default function RootLayout() {
     );
   }
 
-  return (
+
+    return (
     <SafeAreaProvider>
-      <OperationsProvider>
-        <MenuProvider>
-          <Stack screenOptions={{ headerShown: false }} />
-          <GlobalMenu />
-        </MenuProvider>
-      </OperationsProvider>
+        <OperationsProvider>
+        <AccountsProvider>
+            <MenuProvider>
+            <Stack screenOptions={{ headerShown: false }} />
+            <GlobalMenu />
+            </MenuProvider>
+        </AccountsProvider>
+        </OperationsProvider>
     </SafeAreaProvider>
-  );
+    );
 }

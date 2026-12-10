@@ -7,16 +7,40 @@ import { IconButton } from '../components/ui/IconButton';
 import { useMenu } from '../context/MenuContext';
 import { colors } from '../theme/tokens';
 import { useRouter } from 'expo-router';
+import { useAccounts } from '../context/AccountsContext';
+import { parseAmountToKopeyks } from '../utils/money';
 
 export const AddAccountScreen: React.FC = () => {
   const { openMenu } = useMenu();
   const router = useRouter();
   const [accountName, setAccountName] = useState('');
   const [amount, setAmount] = useState('');
+  const { addAccount } = useAccounts();
+  const [error, setError] = useState('');
 
-  const handleSave = () => {
-    console.log('Сохранение:', { accountName, amount });
-  };
+  
+const handleSave = () => {
+  const name = accountName.trim();
+  const kopecks = parseAmountToKopeyks(amount);
+
+  if (!name) {
+    setError('Введите название счёта');
+    return;
+  }
+
+  if (kopecks === null || kopecks < 0) {
+    setError('Введите корректную сумму');
+    return;
+  }
+  
+
+  setError('');
+
+  addAccount(name, kopecks);
+
+  router.back();
+};
+
 
   const handleExample = () => {
                 console.log('Отмена');
@@ -58,6 +82,11 @@ export const AddAccountScreen: React.FC = () => {
               onChangeText={setAmount}
             />
           </View>
+          {error !== '' && (
+            <Text style={{ color: '#BD4E4E', fontSize: 14 }}>
+              {error}
+            </Text>
+          )}
 
           {/* Кнопки внизу */}
           <View style={styles.actions}>
