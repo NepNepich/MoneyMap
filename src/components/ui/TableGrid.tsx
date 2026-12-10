@@ -12,7 +12,6 @@ interface TableGridProps {
   isFact?: boolean;
 }
 
-// Базовый список статей
 const articles = [
   { id: '1', name: 'Доходы', type: 'header' },
   { id: '2', name: 'Подработка', type: 'row' },
@@ -28,7 +27,6 @@ const articles = [
   { id: '12', name: 'Депозиты', type: 'deposit' },
 ];
 
-// Интерфейс операции
 interface Operation {
   id: string;
   articleId: string;
@@ -38,8 +36,14 @@ interface Operation {
   isFact: boolean;
 }
 
+// Функция проверки, попадает ли сегодняшняя дата в диапазон колонки
+const isCurrentPeriod = (start: Date, end: Date) => {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return today >= start && today <= end;
+};
+
 export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'Месяц', isFact = true }) => {
-  // Мок-данные (в будущем придут от интегратора)
   const [operations, setOperations] = useState<Operation[]>([
     { id: '1', articleId: '3', date: '2026-11-01', amount: '1 000', comment: 'Первый займ', isFact: false },
     { id: '2', articleId: '3', date: '2026-11-08', amount: '1 000', comment: 'Второй займ', isFact: true },
@@ -67,7 +71,7 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
   const fixedColWidth = 120;
   const dataColWidth = 100;
 
-  // 1. Генерация колонок в зависимости от выбранного вида
+  // Генерация колонок
   const columns: { label: string; start: Date; end: Date }[] = [];
   
   if (viewType === 'Неделя') {
@@ -113,7 +117,7 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
     }
   }
 
-  // 2. Вычисление суммы для конкретной ячейки
+  // Вычисление суммы в ячейке
   const getCellSum = (articleId: string, colStart: Date, colEnd: Date, showFact: boolean) => {
     const relevantOps = operations.filter(op => {
       const opDate = new Date(op.date);
@@ -131,17 +135,19 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
     return total.toFixed(2).replace('.00', '');
   };
 
-  // 3. Цвет текста в зависимости от типа и значения
+  // Цвет текста в зависимости от типа и значения
   const getValueColor = (val: string, isPlan: boolean, isBalanceRow: boolean) => {
     if (val === '—') return '#000000';
-    if (isBalanceRow) return '#4E60BD';
+    if (isBalanceRow) {
+      const num = parseFloat(val.replace(/[^\d.-]/g, ''));
+      return num < 0 ? '#BD4E4E' : '#16805B'; // Красный если минус, иначе зеленый
+    }
     if (isPlan) return '#848080';
     return '#2D871F';
   };
 
-  // 4. Обработчик клика по ячейке
+  // Обработчик клика по ячейке
   const handleCellPress = (articleId: string, articleName: string, start: Date, end: Date, label: string) => {
-    // Если это "Взятие займа" или "Баланс", открываем окно займов
     if (articleName === 'Взятие займа' || articleName === 'Баланс') {
       setIsLoanVisible(true);
       return;
@@ -150,26 +156,22 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
       setIsDepositVisible(true);
       return;
     }
-    // Для остальных статей - стандартная логика (история)
+    
     setSelectedCell({ articleId, articleName, startDate: start, endDate: end, label });
     setIsHistoryVisible(true);
   };
 
-  // 5. Фильтрация и сортировка истории для выбранной ячейки
+  // Фильтрация и сортировка истории
   const historyForCell = selectedCell 
     ? operations
         .filter(op => {
           const opDate = new Date(op.date);
-          return (
-            op.articleId === selectedCell.articleId && 
-            opDate >= selectedCell.startDate && 
-            opDate <= selectedCell.endDate
-          );
+          return op.articleId === selectedCell.articleId && opDate >= selectedCell.startDate && opDate <= selectedCell.endDate;
         })
         .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
     : [];
 
-  // 6. Добавление новой операции
+  // Добавление операции
   const handleAddOperation = (data: { amount: string; comment: string; isFact: boolean; date: string }) => {
     if (!selectedCell) return;
     
@@ -190,7 +192,7 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
     setIsAddVisible(false);
   };
 
-  // 7. Открытие окна редактирования
+  // Редактирование
   const handleEditClick = (opId: string) => {
     const op = operations.find(o => o.id === opId);
     if (op) {
@@ -199,7 +201,6 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
     }
   };
 
-  // 8. Сохранение отредактированной операции
   const handleSaveEdit = (newAmount: string, newComment: string) => {
     if (!editingOperation) return;
     setOperations(prev => prev.map(op => 
@@ -207,7 +208,7 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
     ));
   };
 
-  // 9. Удаление операции
+  // Удаление
   const handleDeleteOperation = (opId: string) => {
     setOperations(prev => prev.filter(op => op.id !== opId));
   };
@@ -217,17 +218,15 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
       <ScrollView showsVerticalScrollIndicator={false} style={styles.verticalScroll}>
         <View style={styles.tableRow}>
           
-          {/* ЛЕВАЯ ФИКСИРОВАННАЯ КОЛОНКА */}
           <View style={[styles.fixedColumn, { width: fixedColWidth }]}>
-            <View style={styles.headerCellName}>
-              <Text style={styles.headerText}>Статья</Text>
-            </View>
+            <View style={styles.headerCellName}><Text style={styles.headerText}>Статья</Text></View>
             {articles.map((article, index) => {
               let textColor = '#000000';
               if (article.type === 'header') textColor = '#2D871F';
               if (article.type === 'header_expense') textColor = '#BD4E4E';
-              if (article.type === 'balance') textColor = '#4E60BD';
-               if (article.type === 'deposit') textColor = '#5B6AAD';
+              if (article.type === 'balance') textColor = '#16805B'; // Зеленый для баланса
+              if (article.type === 'deposit') textColor = '#5B6AAD';
+              
               const isEven = index % 2 === 0;
               
               return (
@@ -240,15 +239,26 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
             })}
           </View>
 
-          {/* ПРАВАЯ СКРОЛЛИРУЕМАЯ ЧАСТЬ */}
           <ScrollView horizontal showsHorizontalScrollIndicator={true} nestedScrollEnabled={true} style={styles.horizontalScroll}>
             <View>
               <View style={styles.headerRow}>
-                {columns.map((col, index) => (
-                  <View key={index} style={[styles.headerCellDate, { width: dataColWidth }]}>
-                    <Text style={styles.headerDateText}>{col.label}</Text>
-                  </View>
-                ))}
+                {columns.map((col, index) => {
+                  const isCurrent = isCurrentPeriod(col.start, col.end);
+                  return (
+                    <View 
+                      key={index} 
+                      style={[
+                        styles.headerCellDate, 
+                        { width: dataColWidth },
+                        isCurrent && styles.currentColumnHeader // Выделение заголовка
+                      ]}
+                    >
+                      <Text style={[styles.headerDateText, isCurrent && { color: '#16805B', fontWeight: '700' }]}>
+                        {col.label}
+                      </Text>
+                    </View>
+                  );
+                })}
               </View>
               
               {articles.map((article, index) => {
@@ -260,11 +270,16 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
                     {columns.map((col, colIndex) => {
                       const val = getCellSum(article.id, col.start, col.end, isFact);
                       const color = getValueColor(val, !isFact, isBalanceRow);
+                      const isCurrent = isCurrentPeriod(col.start, col.end); // <--- ПРОВЕРКА
 
                       return (
                         <Pressable 
                           key={colIndex} 
-                          style={[styles.cellValue, { width: dataColWidth, backgroundColor: isEven ? '#FFFFFF' : '#F3F9F3' }]}
+                          style={[
+                            styles.cellValue, 
+                            { width: dataColWidth, backgroundColor: isEven ? '#FFFFFF' : '#F3F9F3' },
+                            isCurrent && styles.currentColumnCell // <--- ДОБАВЛЯЕМ СТИЛЬ
+                          ]}
                           onPress={() => handleCellPress(article.id, article.name, col.start, col.end, col.label)}
                         >
                           <Text style={[styles.cellValueText, { color }]}>{val}</Text>
@@ -279,8 +294,7 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
         </View>
       </ScrollView>
 
-      {/* МОДАЛЬНЫЕ ОКНА */}
-      
+      {/* Модальные окна */}
       <CellHistoryModal
         visible={isHistoryVisible}
         onClose={() => setIsHistoryVisible(false)}
@@ -320,7 +334,6 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
         />
       )}
 
-      {/* ОКНО ЗАЙМОВ */}
       <LoanModal 
         visible={isLoanVisible}
         onClose={() => setIsLoanVisible(false)}
@@ -329,14 +342,14 @@ export const TableGrid: React.FC<TableGridProps> = ({ startDate, viewType = 'М�
           setIsLoanVisible(false);
         }}
       />
+
       <DepositModal 
-        visible={isDepositVisible} 
-        onClose={() => setIsDepositVisible(false)} 
+        visible={isDepositVisible}
+        onClose={() => setIsDepositVisible(false)}
         onSave={(data) => {
           console.log('Депозит:', data);
           setIsDepositVisible(false);
-        }} 
-      
+        }}
       />
     </>
   );
@@ -357,4 +370,12 @@ const styles = StyleSheet.create({
   dataRow: { flexDirection: 'row' },
   cellValue: { height: 40, justifyContent: 'center', alignItems: 'center', borderRightWidth: 1, borderBottomWidth: 1, borderColor: '#B0B0B0' },
   cellValueText: { fontSize: 16, fontWeight: '600' },
+
+  // Стили для выделения текущего периода
+  currentColumnHeader: {
+    backgroundColor: '#E8F5E9', // Светло-зеленый фон для заголовка
+  },
+  currentColumnCell: {
+    backgroundColor: '#E8F5E9', // Светло-зеленый фон для ячеек
+  },
 });
