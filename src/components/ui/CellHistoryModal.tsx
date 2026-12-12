@@ -77,24 +77,14 @@ export const CellHistoryModal: React.FC<CellHistoryModalProps> = ({
                 )}
               </ScrollView>
 
-              <View style={styles.actionsGrid}>
-                <View style={styles.actionRow}>
+                <View style={styles.actionsGrid}>
                   <Pressable style={styles.primaryButton} onPress={onAdd}>
                     <Text style={styles.primaryButtonText}>Добавить</Text>
                   </Pressable>
-                  <Pressable style={styles.secondaryButton} onPress={onEdit}>
-                    <Text style={styles.secondaryButtonText}>Редактировать</Text>
-                  </Pressable>
-                </View>
                 
-                <View style={styles.actionRow}>
-                  <Pressable style={styles.secondaryButton} onPress={onSave}>
-                    <Text style={styles.secondaryButtonText}>Сохранить</Text>
-                  </Pressable>
                   <Pressable style={styles.secondaryButton} onPress={onClose}>
-                    <Text style={styles.secondaryButtonText}>Закрыть</Text>
+                   <Text style={styles.secondaryButtonText}>Закрыть</Text>
                   </Pressable>
-                </View>
               </View>
 
             </View>
@@ -209,38 +199,35 @@ const styles = StyleSheet.create({
     height: 24,
   },
 
-  actionsGrid: { 
-    gap: 10 
+  actionsGrid: {
+    gap: 12, // <--- Отступ между кнопками
   },
-  actionRow: { 
-    flexDirection: 'row', 
-    justifyContent: 'space-between', 
-    gap: 10 
+  primaryButton: {
+    width: '100%', // <--- На всю ширину
+    height: 63,
+    backgroundColor: '#116F63',
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  primaryButton: { 
-    flex: 1, 
-    height: 63, 
-    backgroundColor: '#116F63', 
-    borderRadius: 16, 
-    justifyContent: 'center', 
-    alignItems: 'center' 
+  primaryButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#FFFFFF',
+    textAlign: 'center', // <--- Текст по центру
   },
-  primaryButtonText: { 
-    fontSize: 16, 
-    fontWeight: '600', 
-    color: '#FFFFFF' 
+  secondaryButton: {
+    width: '100%', // <--- На всю ширину
+    height: 63,
+    backgroundColor: '#D9D9D9',
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  secondaryButton: { 
-    flex: 1, 
-    height: 63, 
-    backgroundColor: '#D9D9D9', 
-    borderRadius: 16, 
-    justifyContent: 'center', 
-    alignItems: 'center' 
-  },
-  secondaryButtonText: { 
-    fontSize: 16, 
-    fontWeight: '600', 
-    color: '#000000' 
+  secondaryButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#000000',
+    textAlign: 'center', // <--- Текст по центру
   },
 });

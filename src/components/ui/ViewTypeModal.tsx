@@ -1,16 +1,25 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, Modal, Pressable, TouchableWithoutFeedback } from 'react-native';
 
 interface ViewTypeModalProps {
   visible: boolean;
   onClose: () => void;
-  currentValue: string;
   onSelect: (value: string) => void;
+  currentValue?: 'Неделя' | 'Месяц' | 'Квартал' | 'Год';
 }
 
 const options = ['Неделя', 'Месяц', 'Квартал', 'Год'];
 
-export const ViewTypeModal: React.FC<ViewTypeModalProps> = ({ visible, onClose, currentValue, onSelect }) => {
+export const ViewTypeModal: React.FC<ViewTypeModalProps> = ({ visible, onClose, onSelect }) => {
+  // Локальное состояние только для визуальной подсветки выбранного варианта
+  const [selectedOption, setSelectedOption] = useState('Неделя');
+
+  const handleSelect = (option: string) => {
+    setSelectedOption(option); // Подсвечиваем
+    onSelect(option);          // Отдаем наружу для интегратора
+    onClose();                 // Закрываем
+  };
+
   return (
     <Modal visible={visible} transparent={true} animationType="fade">
       <TouchableWithoutFeedback onPress={onClose}>
@@ -20,26 +29,21 @@ export const ViewTypeModal: React.FC<ViewTypeModalProps> = ({ visible, onClose, 
               
               <Text style={styles.title}>Вид таблицы</Text>
 
-              {/* Линия-разделитель */}
               <View style={styles.divider} />
 
-              {/* Кнопки */}
               <View style={styles.buttonsList}>
                 {options.map((option) => (
                   <Pressable
                     key={option}
-                    onPress={() => {
-                      onSelect(option);
-                      onClose();
-                    }}
+                    onPress={() => handleSelect(option)}
                     style={[
                       styles.optionButton,
-                      currentValue === option && styles.activeOptionButton
+                      selectedOption === option && styles.activeOptionButton
                     ]}
                   >
                     <Text style={[
                       styles.optionText,
-                      currentValue === option && styles.activeOptionText
+                      selectedOption === option && styles.activeOptionText
                     ]}>
                       {option}
                     </Text>
@@ -81,7 +85,7 @@ const styles = StyleSheet.create({
   },
   divider: {
     height: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.15)', // Из Figma (Line 1, 15% черного)
+    backgroundColor: 'rgba(0, 0, 0, 0.15)',
     marginBottom: 16,
   },
   buttonsList: {
@@ -90,21 +94,22 @@ const styles = StyleSheet.create({
   optionButton: {
     width: '100%',
     height: 47,
-    backgroundColor: '#E5F0ED', // Grey_Cancel из Figma
+    backgroundColor: '#E5F0ED',
     borderRadius: 16,
     justifyContent: 'center',
     alignItems: 'center',
+    borderWidth: 2,
+    borderColor: 'transparent', // По умолчанию рамки нет
   },
   activeOptionButton: {
-    borderWidth: 2,
     borderColor: '#116F63', // Рамка выбранного элемента
   },
   optionText: {
     fontSize: 20,
     fontWeight: '600',
-    color: '#16805B', // Income из Figma
+    color: '#16805B',
   },
   activeOptionText: {
-    color: '#000000', // Или другой цвет для выбранного
+    color: '#000000',
   },
 });
