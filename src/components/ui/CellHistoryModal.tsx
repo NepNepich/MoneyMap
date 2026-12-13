@@ -1,5 +1,6 @@
-import React from 'react';
-import { View, Text, StyleSheet, Modal, Pressable, ScrollView, TouchableWithoutFeedback, Image } from 'react-native';
+import React, { useState } from 'react';
+import { ConfirmModal } from './ConfirmModal';
+import { View, Text, StyleSheet, Modal, Pressable, FlatList, TouchableWithoutFeedback, Image } from 'react-native';
 
 const iconEdit = require('../../assets/icon-edit.png');
 const iconTrash = require('../../assets/icon-trash.png');
@@ -8,19 +9,20 @@ export interface OperationHistoryItem {
   id: string;
   date: string;
   comment: string;
+  description: string;
   amount: string;
 }
 
 interface CellHistoryModalProps {
   visible: boolean;
   onClose: () => void;
+  title: string;
+  total: string;
   dateRange: string;
   history: OperationHistoryItem[];
   onAdd: () => void;
-  onEdit: () => void;
-  onSave: () => void;
-  onEditItem?: (id: string) => void;
-  onDeleteItem?: (id: string) => void;
+  onEditItem: (id: string) => void;
+  onDeleteItem: (id: string) => string | null;
 }
 
 export const CellHistoryModal: React.FC<CellHistoryModalProps> = ({
@@ -29,57 +31,62 @@ export const CellHistoryModal: React.FC<CellHistoryModalProps> = ({
   dateRange,
   history,
   onAdd,
-  onEdit,
-  onSave,
+  title,
+  total,
   onEditItem,
   onDeleteItem,
 }) => {
+  const [error, setError] = useState('');
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const pending = pendingId && history.find(item => item.id === pendingId);
   return (
-    <Modal visible={visible} transparent={true} animationType="fade">
+    <Modal onRequestClose={onClose} visible={visible} transparent={true} animationType="fade">
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.overlay}>
           <TouchableWithoutFeedback>
             <View style={styles.container}>
               
-              <Text style={styles.headerTitle}>{dateRange}</Text>
-
-              <ScrollView style={styles.listContainer} showsVerticalScrollIndicator={false}>
-                {history.length === 0 ? (
-                  <View style={styles.emptyState} />
-                ) : (
-                  history.map((item) => (
-                    <View key={item.id} style={styles.historyItem}>
+              <Text style={styles.headerTitle} numberOfLines={2}>{title}</Text>
+              <Text style={styles.period}>{dateRange}</Text>
+              <Text style={styles.total}>Итого {total} ₽</Text>
+              <FlatList
+                style={styles.listContainer}
+                data={history}
+                keyExtractor={item => item.id}
+                ListEmptyComponent={<Text style={styles.emptyState}>За выбранный период операций нет</Text>}
+                renderItem={({ item }) => (
+                    <View style={styles.historyItem}>
                       
                       {/* Дата и Сумма */}
                       <View style={styles.itemLeft}>
                         <View style={styles.itemTopRow}>
-                          {/* Увеличили ширину даты, чтобы не переносилось */}
-                          <Text style={styles.itemDate}>{item.date}</Text>
+                          <Text style={styles.itemDate}>{item.date.slice(0, 5)}{'\n'}{item.date.slice(6)}</Text>
                           <View style={styles.amountBox}>
-                            <Text style={styles.itemAmount}>{item.amount}</Text>
+                            <Text style={styles.itemAmount} numberOfLines={1} adjustsFontSizeToFit>{item.amount}</Text>
                           </View>
                         </View>
-                        <Text style={styles.itemComment}>{item.comment}</Text>
+                        {!!item.description && <Text style={styles.itemComment}>{item.description}</Text>}
+                        {!!item.comment && <Text style={styles.itemComment}>{item.comment}</Text>}
                       </View>
 
                       {/* Кнопки действий (выровнены по высоте с суммой) */}
                       <View style={styles.itemActions}>
-                        <Pressable style={styles.iconActionButton} onPress={() => onEditItem?.(item.id)}>
+                        <Pressable style={styles.iconActionButton} accessibilityRole="button" accessibilityLabel="Редактировать" onPress={() => onEditItem(item.id)}>
                           <Image source={iconEdit} style={styles.actionIconImage} resizeMode="contain" />
                         </Pressable>
-                        <Pressable style={styles.iconActionButton} onPress={() => onDeleteItem?.(item.id)}>
+                        <Pressable style={styles.iconActionButton} accessibilityRole="button" accessibilityLabel="Удалить" onPress={() => { setError(''); setPendingId(item.id); }}>
                           <Image source={iconTrash} style={styles.actionIconImage} resizeMode="contain" />
                         </Pressable>
                       </View>
 
                     </View>
-                  ))
                 )}
-              </ScrollView>
+              />
 
-                <View style={styles.actionsGrid}>
+              {!!error && <Text style={{ color: '#BD4E4E' }}>{error}</Text>}
+              <View style={styles.actionsGrid}>
                   <Pressable style={styles.primaryButton} onPress={onAdd}>
-                    <Text style={styles.primaryButtonText}>Добавить</Text>
+                    <Text style={styles.primaryButtonText}>Добавить операцию</Text>
                   </Pressable>
                 
                   <Pressable style={styles.secondaryButton} onPress={onClose}>
@@ -91,6 +98,13 @@ export const CellHistoryModal: React.FC<CellHistoryModalProps> = ({
           </TouchableWithoutFeedback>
         </View>
       </TouchableWithoutFeedback>
+      <ConfirmModal visible={visible && !!pending} title="Удалить операцию?" destructive
+        message={pending ? [pending.date, pending.amount, pending.description, pending.comment].filter(Boolean).join(' · ') : ''}
+        confirmText="Удалить" onCancel={() => setPendingId(null)}
+        onConfirm={() => {
+          if (pending) setError(onDeleteItem(pending.id) ?? '');
+          setPendingId(null);
+        }} />
     </Modal>
   );
 };
@@ -103,7 +117,8 @@ const styles = StyleSheet.create({
     alignItems: 'center' 
   },
   container: { 
-    width: 350, 
+    width: 350,
+    maxWidth: '94%',
     maxHeight: '80%', 
     backgroundColor: '#FFFFFF', 
     borderRadius: 20, 
@@ -121,17 +136,13 @@ const styles = StyleSheet.create({
     fontWeight: '600', 
     color: '#000000', 
     textAlign: 'center', 
-    marginBottom: 16 
+    marginBottom: 4
   },
-  
-  listContainer: { 
-    marginBottom: 20, 
-    maxHeight: 300 
-  },
-  emptyState: { 
-    height: 40 
-  },
-  
+  period: { textAlign: 'center', fontSize: 14 },
+  total: { color: '#116F63', fontWeight: '600', textAlign: 'center', marginVertical: 12, fontSize: 16 },
+  listContainer: { marginBottom: 20, maxHeight: 300, flexGrow: 0, flexShrink: 1 },
+  emptyState: { textAlign: 'center', paddingVertical: 10 },
+
   // Строка истории
   historyItem: { 
     flexDirection: 'row', 
@@ -155,7 +166,7 @@ const styles = StyleSheet.create({
     fontSize: 14, 
     fontWeight: '600', 
     color: '#000000', 
-    width: 45 // Изменили с 30 на 45, чтобы "09.11" влезало
+    width: 45, textAlign: 'center'
   },
   
   // Блок с суммой
@@ -176,8 +187,7 @@ const styles = StyleSheet.create({
   itemComment: { 
     fontSize: 13, 
     fontWeight: '400', 
-    color: 'rgba(0, 0, 0, 0.3)', 
-    paddingLeft: 53 // Отступ под сумму (45 дата + 8 gap)
+    color: '#555555',
   },
   
   // Кнопки-иконки

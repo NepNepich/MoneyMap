@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { View, Text, StyleSheet, KeyboardAvoidingView, Platform, ScrollView, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { MoneyInput } from '../components/ui/MoneyInput';
 import { AppTextField } from '../components/ui/AppTextField';
 import { AppButton } from '../components/ui/AppButton';
 import { IconButton } from '../components/ui/IconButton';
@@ -14,7 +15,7 @@ export const AddAccountScreen: React.FC = () => {
   const { openMenu } = useMenu();
   const router = useRouter();
   const { accountId } = useLocalSearchParams<{ accountId?: string }>();
-  const { accounts, addAccount, updateAccount, totalBalanceKopecks } = useAccounts();
+  const { accounts, addAccount, updateAccount } = useAccounts();
   const account = accounts.find(({ id }) => id === accountId);
   const editing = accountId !== undefined;
   const [accountName, setAccountName] = useState(account?.title ?? '');
@@ -39,22 +40,19 @@ export const AddAccountScreen: React.FC = () => {
       setError('Введите название счета');
       return;
     }
-    if (balanceKopecks === null || balanceKopecks < 0) {
+    if (balanceKopecks === null || (balanceKopecks < 0 && balanceKopecks !== account?.balanceKopecks)) {
       setError('Введите сумму от 0 с точностью до копеек, например 1250,50');
       return;
     }
-    const otherBalances = totalBalanceKopecks - (account?.balanceKopecks ?? 0);
-    if (!Number.isSafeInteger(otherBalances + balanceKopecks)) {
-      setError('Общий баланс слишком велик. Уменьшите сумму');
-      return;
-    }
-
     saving.current = true;
     try {
-      if (account) {
-        updateAccount(account.id, { title, subtitle: subtitle.trim(), balanceKopecks });
-      } else {
-        addAccount(title, balanceKopecks);
+      const problem = account
+        ? updateAccount(account.id, { title, subtitle: subtitle.trim(), balanceKopecks })
+        : addAccount(title, balanceKopecks);
+      if (problem) {
+        setError(problem);
+        saving.current = false;
+        return;
       }
     } catch {
       saving.current = false;
@@ -105,7 +103,7 @@ export const AddAccountScreen: React.FC = () => {
           {/* Поле Сумма */}
           <View style={styles.inputGroup}>
             <Text style={styles.label}>Сумма</Text>
-            <AppTextField
+            <MoneyInput
               placeholder="Введите сумму"
               keyboardType="decimal-pad"
               value={amount}

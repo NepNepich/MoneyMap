@@ -14,73 +14,20 @@ import { colors } from '../theme/tokens';
 const cardImg = require('../assets/card.png');
 const barsImg = require('../assets/bars.png');
 
-import {
-  articles,
-  useOperations,
-  toIsoDate,
-} from '../context/OperationsContext';
-
 const mainButtons = [
   { id: 'add-article', label: 'Добавить статью' },
   { id: 'add-operation', label: 'Добавить операцию' },
   { id: 'table', label: 'Таблица' },
 ];
 
-// Временный список статей из таблицы
-
-const articleOptions = articles
-  .filter(
-    (article) =>
-      article.type === 'row' &&
-      article.name !== 'Взятие займа'
-  )
-  .map((article) => article.name);
-
-
 export const HomeScreen: React.FC = () => {
   const { openMenu } = useMenu();
   const router = useRouter();
 
 
-  const { addOperation } = useOperations();
-
-  const handleSaveOperation = (data: {
-    amount: string;
-    comment: string;
-    isFact: boolean;
-    date: string;
-    articleName: string;
-    regularity?: string;
-  }) => {
-    const article = articles.find(
-      (item) =>
-        item.name === data.articleName &&
-        item.type === 'row' &&
-        item.name !== 'Взятие займа'
-    );
-
-    if (!article) return;
-
-    addOperation({
-      articleId: article.id,
-      date: toIsoDate(data.date),
-      amount: data.amount,
-      comment: data.comment,
-      isFact: data.isFact,
-      regularity: data.regularity,
-    });
-
-    console.log('Операция добавлена:', data);
-  };
-
-
   // Состояние модального окна
   const [isAddOperationVisible, setIsAddOperationVisible] =
     useState(false);
-
-  // Текущая дата
-  const today = new Date();
-  const currentDate = `${today.getDate()}.${today.getMonth() + 1}.${today.getFullYear()}`;
 
   // Действия кнопок
   const actions = {
@@ -147,12 +94,6 @@ export const HomeScreen: React.FC = () => {
       <AddOperationModal
         visible={isAddOperationVisible}
         onClose={() => setIsAddOperationVisible(false)}
-        articleName=""
-        initialDate={currentDate}
-        initialIsFact={true}
-        allowArticleSelection={true}
-        articleOptions={articleOptions}
-        onSave={handleSaveOperation}
       />
 
     </SafeAreaView>

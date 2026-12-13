@@ -1,11 +1,15 @@
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { TopPanel } from '../components/ui/TopPanel';
 import { TableGrid } from '../components/ui/TableGrid';
 import { useMenu } from '../context/MenuContext';
+
+import { useOperations } from '../context/OperationsContext';
+import { getTableRows } from '../utils/articles';
+import { tablePeriods, tableCells, planSummary } from '../utils/table';
 
 export const TableScreen: React.FC = () => {
   const { openMenu } = useMenu();
@@ -23,10 +27,11 @@ export const TableScreen: React.FC = () => {
   // Факт / План
   const [isFact, setIsFact] = useState(true);
 
-  // Активный план
-  const [selectedPlan, setSelectedPlan] = useState(
-    'Основной план'
-  );
+  const { activePlanId, articles, operations } = useOperations();
+  const rows = useMemo(() => getTableRows(articles), [articles]);
+  const columns = useMemo(() => tablePeriods(selectedDate, viewType), [selectedDate, viewType]);
+  const cells = useMemo(() => tableCells(rows, columns, operations, activePlanId, isFact),
+    [rows, columns, operations, activePlanId, isFact]);
 
   return (
     <SafeAreaView
@@ -39,8 +44,7 @@ export const TableScreen: React.FC = () => {
           selectedDate={selectedDate}
           isFact={isFact}
           viewType={viewType}
-          selectedPlan={selectedPlan}
-          onPlanChange={setSelectedPlan}
+          forecast={planSummary(rows, cells[0])}
           onMenuPress={openMenu}
           onDateChange={setSelectedDate}
           onViewChange={setViewType}
@@ -48,10 +52,11 @@ export const TableScreen: React.FC = () => {
         />
 
         <TableGrid
-          startDate={selectedDate}
+          rows={rows}
+          columns={columns}
+          cells={cells}
           viewType={viewType}
           isFact={isFact}
-          planName={selectedPlan}
         />
 
       </View>

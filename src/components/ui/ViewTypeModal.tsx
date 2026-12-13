@@ -1,27 +1,25 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { View, Text, StyleSheet, Modal, Pressable, TouchableWithoutFeedback } from 'react-native';
+
+import type { TableView } from '../../utils/table';
 
 interface ViewTypeModalProps {
   visible: boolean;
   onClose: () => void;
-  onSelect: (value: string) => void;
-  currentValue?: 'Неделя' | 'Месяц' | 'Квартал' | 'Год';
+  onSelect: (value: TableView) => void;
+  currentValue: TableView;
 }
 
-const options = ['Неделя', 'Месяц', 'Квартал', 'Год'];
+const options: TableView[] = ['Неделя', 'Месяц', 'Квартал', 'Год'];
 
-export const ViewTypeModal: React.FC<ViewTypeModalProps> = ({ visible, onClose, onSelect }) => {
-  // Локальное состояние только для визуальной подсветки выбранного варианта
-  const [selectedOption, setSelectedOption] = useState('Неделя');
-
-  const handleSelect = (option: string) => {
-    setSelectedOption(option); // Подсвечиваем
-    onSelect(option);          // Отдаем наружу для интегратора
-    onClose();                 // Закрываем
+export const ViewTypeModal: React.FC<ViewTypeModalProps> = ({ visible, onClose, onSelect, currentValue }) => {
+  const handleSelect = (option: TableView) => {
+    onSelect(option);
+    onClose();
   };
 
   return (
-    <Modal visible={visible} transparent={true} animationType="fade">
+    <Modal onRequestClose={onClose} visible={visible} transparent={true} animationType="fade">
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.overlay}>
           <TouchableWithoutFeedback>
@@ -38,12 +36,12 @@ export const ViewTypeModal: React.FC<ViewTypeModalProps> = ({ visible, onClose, 
                     onPress={() => handleSelect(option)}
                     style={[
                       styles.optionButton,
-                      selectedOption === option && styles.activeOptionButton
+                      currentValue === option && styles.activeOptionButton
                     ]}
                   >
                     <Text style={[
                       styles.optionText,
-                      selectedOption === option && styles.activeOptionText
+                      currentValue === option && styles.activeOptionText
                     ]}>
                       {option}
                     </Text>

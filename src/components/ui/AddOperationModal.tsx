@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   View,
   Text,
@@ -12,8 +12,17 @@ import {
   ScrollView,
 } from 'react-native';
 
+import { usePathname, useRouter } from 'expo-router';
+import { useOperations } from '../../context/OperationsContext';
+import { useAccounts, formatAccountBalance } from '../../context/AccountsContext';
+import type { PlannedOperation, ActualOperation, ActualType } from '../../utils/finance';
+import { articleLabels, type Article } from '../../utils/articles';
 import { CalendarModal } from './CalendarModal';
-import { CustomRegularityModal } from './CustomRegularityModal';
+import { MoneyInput } from './MoneyInput';
+import { RecurrenceModal } from './RecurrenceModal';
+import { NotificationSettingsModal } from './NotificationSettingsModal';
+import { SelectModal } from './SelectModal';
+import { displayDate, localDateKey, parseDate, recurrenceLabel, type RecurrenceRule, type NotificationSettings } from '../../utils/schedule';
 import {
   parseAmountToKopeyks,
   formatKopecks,
@@ -23,136 +32,108 @@ const iconCalendarSmall = require('../../assets/icon-calendar-green.png');
 const iconChevronRight = require('../../assets/icon-chevron-right.png');
 const iconChevronDown = require('../../assets/icon-chevron-down.png');
 
-const REGULARITY_OPTIONS = [
-  'Каждый месяц',
-  'Каждую неделю',
-  'Каждый день',
-  'Настраиваемый',
-];
-
 interface AddOperationModalProps {
   visible: boolean;
   onClose: () => void;
-  articleName: string;
+  article?: Article;
+  editing?: (ActualOperation | PlannedOperation) & { id: string };
+  initialType?: ActualType;
   initialIsFact?: boolean;
-  initialDate: string;
-
-  articleOptions?: string[];
-  allowArticleSelection?: boolean;
-
-  onSave: (data: {
-    amount: string;
-    comment: string;
-    isFact: boolean;
-    date: string;
-    regularity?: string;
-    articleName: string;
-  }) => void;
+  lockMode?: boolean;
+  initialDate?: string;
 }
 
-export const AddOperationModal: React.FC<AddOperationModalProps> = ({
-  visible,
+export const AddOperationModal: React.FC<AddOperationModalProps> = (props) =>
+  props.visible ? <OperationForm {...props} /> : null;
+
+const OperationForm: React.FC<AddOperationModalProps> = ({
   onClose,
-  articleName,
+  article,
+  editing,
+  initialType,
   initialDate,
   initialIsFact = true,
-  articleOptions = [],
-  allowArticleSelection = false,
-  onSave,
+  lockMode = false,
 }) => {
-  const [isFact, setIsFact] = useState(initialIsFact);
-  const [comment, setComment] = useState('');
-  const [amount, setAmount] = useState('');
-  const [date, setDate] = useState(initialDate);
+  const router = useRouter();
+  const pathname = usePathname();
+  const [origin] = useState(pathname);
+  const { accounts } = useAccounts();
+  const { articles, addOperation, updateOperation, plans, activePlanId, getPlan } = useOperations();
+  const [planId, setPlanId] = useState(editing?.planId ?? activePlanId);
+  const [isPlanOpen, setIsPlanOpen] = useState(false);
+  const plan = getPlan(planId);
+  const fixed = lockMode || !!editing;
+  const [type, setType] = useState<ActualType>(editing?.type ?? initialType ?? (article?.type === 'expense' ? 'expense' : 'income'));
+  const [accountId, setAccountId] = useState(editing?.accountId ?? '');
+  const [isAccountOpen, setIsAccountOpen] = useState(false);
+  const selectedAccount = accounts.find(item => item.id === accountId);
+  const [isFact, setIsFact] = useState(editing?.isFact ?? initialIsFact);
+  const [comment, setComment] = useState(editing?.comment ?? '');
+  const [amount, setAmount] = useState(editing?.amount.replace('.', ',') ?? '');
+  const [date, setDate] = useState(() => editing ? displayDate(editing.date) : initialDate ?? displayDate(localDateKey(new Date())));
   const [amountError, setAmountError] = useState('');
 
   const [isCalendarVisible, setIsCalendarVisible] = useState(false);
 
-  const [regularity, setRegularity] = useState('Каждый месяц');
+  const [recurrence, setRecurrence] = useState<RecurrenceRule>((editing && !editing.isFact && editing.recurrence) || { frequency: 'none', custom: false, interval: 1 });
   const [isRegularityOpen, setIsRegularityOpen] = useState(false);
-  const [isCustomRegularityVisible, setIsCustomRegularityVisible] =
-    useState(false);
+  const [notifications, setNotifications] = useState<NotificationSettings | undefined>(editing && !editing.isFact ? editing.notifications : undefined);
+  const [isNotificationVisible, setIsNotificationVisible] = useState(false);
 
-  // Выбор статьи
-  const [selectedArticle, setSelectedArticle] = useState(articleName);
+  const [selectedId, setSelectedId] = useState(editing?.articleId ?? article?.id ?? '');
+  const articleOptions = articles.filter(item => item.type === type);
+  const selectedArticle = articleOptions.find(item => item.id === selectedId);
+  const saving = useRef(false);
+  const [busy, setBusy] = useState(false);
   const [isArticleOpen, setIsArticleOpen] = useState(false);
-  const [articleError, setArticleError] = useState('');
+  const [error, setError] = useState('');
 
-  // Сброс формы при открытии
-  useEffect(() => {
-    if (visible) {
-      setComment('');
-      setAmount('');
-      setAmountError('');
-      setArticleError('');
-      setDate(initialDate);
-      setIsFact(initialIsFact);
-
-      setRegularity('Каждый месяц');
-      setIsRegularityOpen(false);
-
-      setSelectedArticle(articleName);
-      setIsArticleOpen(false);
-    }
-  }, [visible, initialDate, initialIsFact, articleName]);
-
-  // Сохранение операции
   const handleSave = () => {
-    const currentArticle = allowArticleSelection
-      ? selectedArticle
-      : articleName;
-
-    if (!currentArticle.trim()) {
-      setArticleError('Выберите статью');
-      return;
-    }
-
+    if (saving.current) return;
+    if (!isFact && !plan) return setError('Выберите существующий финансовый план');
+    if (isFact && !selectedAccount) return setError(accountId ? 'Счет не найден. Выберите другой счет' : 'Выберите счет');
+    if (!selectedArticle) return setError(selectedId ? 'Выберите статью подходящего типа' : 'Выберите статью');
     const kopecks = parseAmountToKopeyks(amount);
-
     if (kopecks === null || kopecks <= 0) {
-      setAmountError(
-        'Введите сумму больше нуля, не более двух знаков после запятой'
-      );
+      setError('');
+      setAmountError('Введите сумму больше нуля с точностью до копеек');
       return;
     }
+    const day = parseDate(date);
+    if (!day) return setError('Выберите дату операции');
 
-    setAmountError('');
-    setArticleError('');
-
-    onSave({
-      amount: formatKopecks(kopecks),
-      comment,
-      isFact,
-      date,
-      regularity,
-      articleName: currentArticle,
-    });
-
+    saving.current = true;
+    setBusy(true);
+    let problem: string | null;
+    try {
+      const fields = { type, articleId: selectedId, amount: formatKopecks(kopecks), date: localDateKey(day), comment };
+      const data: ActualOperation | PlannedOperation = isFact
+        ? { ...fields, isFact: true, accountId }
+        : { ...fields, isFact: false, planId, recurrence, notifications };
+      problem = editing ? updateOperation(editing.id, data) : addOperation(data);
+    } catch {
+      problem = 'Не удалось сохранить операцию. Попробуйте еще раз';
+    }
+    if (problem) {
+      setError(problem);
+      setBusy(false);
+      saving.current = false;
+      return;
+    }
     onClose();
   };
 
-  // Выбор регулярности
-  const handleSelectRegularity = (option: string) => {
-    if (option === 'Настраиваемый') {
-      setIsCustomRegularityVisible(true);
-    } else {
-      setRegularity(option);
-    }
+  const createAccount = () => router.push('/add-account');
+  const createCategory = () => router.push({ pathname: '/add-category', params: { category: type } });
 
-    setIsRegularityOpen(false);
-  };
-
-  // Выбор статьи
-  const handleSelectArticle = (article: string) => {
-    setSelectedArticle(article);
-    setIsArticleOpen(false);
-    setArticleError('');
-  };
+  // При переходе к созданию счета или статьи оставляем черновик смонтированным.
+  if (origin !== pathname) return null;
 
   return (
     <>
       <Modal
-        visible={visible}
+        visible
         transparent={true}
         animationType="fade"
         onRequestClose={onClose}
@@ -169,88 +150,61 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
                   {/* ЗАГОЛОВОК */}
                   <View style={styles.headerWithLine}>
                     <Text style={styles.title}>
-                      Добавить операцию
+                      {editing ? 'Редактировать операцию' : 'Добавить операцию'}
                     </Text>
                   </View>
 
-                  {/* ПЛАН И СТАТЬЯ */}
-                  <View style={styles.infoRow}>
-                    <View style={styles.infoColumnLeft}>
+                  {!isFact && (
+                    <View style={styles.infoRow}>
                       <Text style={styles.infoLabel}>План</Text>
-                      <Text style={styles.infoLabel}>Статья</Text>
+                      <Pressable disabled={fixed} style={styles.articleSelector} onPress={() => setIsPlanOpen(true)}>
+                        <Text style={styles.infoValue} numberOfLines={1}>{plan?.name ?? 'Выберите план'}</Text>
+                        {!fixed && <Image source={iconChevronDown} style={styles.chevronIcon} resizeMode="contain" />}
+                      </Pressable>
                     </View>
-
-                    <View style={styles.infoColumnRight}>
-                      <Text style={styles.infoValue}>
-                        Основной
+                  )}
+                  <View style={styles.infoRow}>
+                    <Text style={styles.infoLabel}>Статья</Text>
+                    <Pressable style={styles.articleSelector} onPress={() => setIsArticleOpen(true)}>
+                      <Text style={styles.infoValue} numberOfLines={1}>
+                        {selectedArticle?.name ?? 'Выберите статью'}
                       </Text>
-
-                      {allowArticleSelection ? (
-                        <Pressable
-                          style={styles.articleSelector}
-                          onPress={() =>
-                            setIsArticleOpen(!isArticleOpen)
-                          }
-                        >
-                          <Text style={styles.infoValue}>
-                            {selectedArticle || 'Выберите статью'}
-                          </Text>
-
-                          <Image
-                            source={iconChevronDown}
-                            style={styles.chevronIcon}
-                            resizeMode="contain"
-                          />
-                        </Pressable>
-                      ) : (
-                        <Text style={styles.infoValue}>
-                          {articleName}
-                        </Text>
-                      )}
-                    </View>
+                      <Image source={iconChevronDown} style={styles.chevronIcon} resizeMode="contain" />
+                    </Pressable>
                   </View>
+                  {!articleOptions.length && (
+                    <Pressable onPress={createCategory}>
+                      <Text style={styles.link}>Создайте категорию {type === 'income' ? 'дохода' : 'расхода'}</Text>
+                    </Pressable>
+                  )}
 
-                  {/* ВЫПАДАЮЩИЙ СПИСОК СТАТЕЙ */}
-                  {allowArticleSelection && isArticleOpen && (
-                    <ScrollView
-                      style={styles.articleDropdown}
-                      nestedScrollEnabled={true}
-                      keyboardShouldPersistTaps="handled"
-                    >
-                      {articleOptions.map((article) => (
-                        <Pressable
-                          key={article}
-                          style={styles.dropdownItem}
-                          onPress={() =>
-                            handleSelectArticle(article)
+                  <Text style={styles.inputLabel}>Тип операции</Text>
+                  <View style={styles.toggleContainer}>
+                    {(['income', 'expense'] as const).map(kind => (
+                      <Pressable key={kind} accessibilityRole="radio" accessibilityState={{ checked: type === kind }}
+                        style={[styles.toggleButton, type === kind && styles.toggleButtonActive]}
+                        onPress={() => {
+                          if (type !== kind) {
+                            setType(kind);
+                            setSelectedId('');
+                            setError('');
                           }
-                        >
-                          <Text style={styles.dropdownText}>
-                            {article}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </ScrollView>
-                  )}
-
-                  {articleError !== '' && (
-                    <Text style={styles.errorText}>
-                      {articleError}
-                    </Text>
-                  )}
-
-                  {/* ТИП ОПЕРАЦИИ */}
-                  <Text style={styles.inputLabel}>
-                    Тип операции
-                  </Text>
-
+                        }}>
+                        <Text style={[styles.toggleText, type === kind && styles.toggleTextActive]}>
+                          {articleLabels[kind]}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <Text style={styles.inputLabel}>Вид операции</Text>
                   <View style={styles.toggleContainer}>
                     <Pressable
                       style={[
                         styles.toggleButton,
                         isFact && styles.toggleButtonActive,
                       ]}
-                      onPress={() => setIsFact(true)}
+                      disabled={fixed}
+                      onPress={() => { setIsFact(true); setError(''); }}
                     >
                       <Text
                         style={[
@@ -267,7 +221,8 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
                         styles.toggleButton,
                         !isFact && styles.toggleButtonActive,
                       ]}
-                      onPress={() => setIsFact(false)}
+                      disabled={fixed}
+                      onPress={() => { setIsFact(false); setError(''); }}
                     >
                       <Text
                         style={[
@@ -280,6 +235,25 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
                     </Pressable>
                   </View>
 
+                  {isFact && (
+                    <>
+                      <Text style={styles.inputLabel}>
+                        {type === 'income' ? 'Счет зачисления' : 'Счет списания'}
+                      </Text>
+                      {accounts.length ? (
+                        <Pressable style={styles.dropdownInput} onPress={() => setIsAccountOpen(true)}>
+                          <Text numberOfLines={1} style={[styles.inputText, { flexShrink: 1 }]}>
+                            {selectedAccount ? `${selectedAccount.title} · ${formatAccountBalance(selectedAccount.balanceKopecks)}` : 'Выберите счет'}
+                          </Text>
+                          <Image source={iconChevronDown} style={styles.chevronIcon} resizeMode="contain" />
+                        </Pressable>
+                      ) : (
+                        <Pressable onPress={createAccount}>
+                          <Text style={styles.link}>Сначала добавьте хотя бы один счет</Text>
+                        </Pressable>
+                      )}
+                    </>
+                  )}
                   {/* ДАТА */}
                   <Text style={styles.inputLabel}>
                     Дата операции
@@ -306,7 +280,8 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
                   </Text>
 
                   <TextInput
-                    style={styles.input}
+                    style={[styles.input, styles.comment]}
+                    multiline
                     value={comment}
                     onChangeText={setComment}
                     placeholder="Введите комментарий"
@@ -316,6 +291,9 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
                   {/* НАСТРОЙКИ ПЛАНОВОЙ ОПЕРАЦИИ */}
                   {!isFact && (
                     <>
+                      <Text style={styles.inputLabel}>
+                        В таблице учитывается одна операция. Автоповтор и системные уведомления пока недоступны.
+                      </Text>
                       <Text style={styles.inputLabel}>
                         Регулярность
                       </Text>
@@ -327,7 +305,7 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
                         }
                       >
                         <Text style={styles.inputText}>
-                          {regularity}
+                          {recurrenceLabel(recurrence)}
                         </Text>
 
                         <Image
@@ -337,46 +315,18 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
                         />
                       </Pressable>
 
-                      {isRegularityOpen && (
-                        <View style={styles.dropdownList}>
-                          {REGULARITY_OPTIONS.map((option) => (
-                            <Pressable
-                              key={option}
-                              style={styles.dropdownItem}
-                              onPress={() =>
-                                handleSelectRegularity(option)
-                              }
-                            >
-                              <View style={styles.dropdownRow}>
-                                <Text style={styles.dropdownText}>
-                                  {option}
-                                </Text>
-
-                                {option === 'Настраиваемый' && (
-                                  <Image
-                                    source={iconChevronRight}
-                                    style={styles.dropdownIconRight}
-                                    resizeMode="contain"
-                                  />
-                                )}
-                              </View>
-                            </Pressable>
-                          ))}
-                        </View>
-                      )}
-
                       <Text style={styles.inputLabel}>
                         Уведомления
                       </Text>
 
-                      <Pressable style={styles.notificationBox}>
+                      <Pressable style={styles.notificationBox} onPress={() => setIsNotificationVisible(true)}>
                         <Text style={styles.notificationText}>
                           Настроить уведомления
                         </Text>
 
                         <View style={styles.notificationRight}>
                           <Text style={styles.statusText}>
-                            ВКЛ
+                            {notifications?.enabled ? 'ВКЛ' : 'ВЫКЛ'}
                           </Text>
 
                           <Image
@@ -394,24 +344,21 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
                     Сумма, ₽
                   </Text>
 
-                  <TextInput
+                  <MoneyInput
                     style={styles.input}
+                    error={amountError}
                     value={amount}
                     onChangeText={(text) => {
                       setAmount(text);
                       setAmountError('');
+                      setError('');
                     }}
                     keyboardType="decimal-pad"
                     placeholder="Введите сумму"
                     placeholderTextColor="rgba(118, 112, 112, 0.5)"
                   />
 
-                  {amountError !== '' && (
-                    <Text style={styles.errorText}>
-                      {amountError}
-                    </Text>
-                  )}
-
+                  {!!error && <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>}
                   {/* КНОПКИ */}
                   <View style={styles.actions}>
                     <Pressable
@@ -424,7 +371,8 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
                     </Pressable>
 
                     <Pressable
-                      style={styles.saveButton}
+                      disabled={busy}
+                      style={[styles.saveButton, (busy) && { opacity: 0.5 }]}
                       onPress={handleSave}
                     >
                       <Text style={styles.saveButtonText}>
@@ -437,29 +385,28 @@ export const AddOperationModal: React.FC<AddOperationModalProps> = ({
             </TouchableWithoutFeedback>
           </View>
         </TouchableWithoutFeedback>
+        <CalendarModal visible={isCalendarVisible} value={parseDate(date)}
+          onClose={() => setIsCalendarVisible(false)}
+          onSave={d => { setDate(displayDate(localDateKey(d))); setError(''); }} />
+        <SelectModal visible={isPlanOpen} title="Выберите план" items={plans}
+          selectedKey={planId} getKey={item => item.id} getLabel={item => item.name}
+          onSelect={item => { setPlanId(item.id); setError(''); }} onClose={() => setIsPlanOpen(false)} />
+        <SelectModal visible={isAccountOpen} title="Выберите счет" items={accounts}
+          selectedKey={accountId} getKey={item => item.id}
+          getLabel={item => `${item.title} · ${formatAccountBalance(item.balanceKopecks)}`}
+          create={{ label: 'Добавить счет', onPress: createAccount }}
+          onSelect={item => { setAccountId(item.id); setError(''); }} onClose={() => setIsAccountOpen(false)} />
+        <SelectModal visible={isArticleOpen} title="Выберите статью" items={articleOptions}
+          selectedKey={selectedId} getKey={item => item.id}
+          getLabel={item => `${item.name} · ${articleLabels[item.type]}`}
+          emptyText="Сначала добавьте статью"
+          create={{ label: 'Добавить статью', onPress: createCategory }}
+          onSelect={item => { setSelectedId(item.id); setError(''); }} onClose={() => setIsArticleOpen(false)} />
+        <RecurrenceModal visible={isRegularityOpen} value={recurrence} startDate={parseDate(date)}
+          onClose={() => setIsRegularityOpen(false)} onSave={setRecurrence} />
+        <NotificationSettingsModal visible={isNotificationVisible} value={notifications}
+          onClose={() => setIsNotificationVisible(false)} onSave={setNotifications} />
       </Modal>
-
-      {/* КАЛЕНДАРЬ */}
-      <CalendarModal
-        visible={isCalendarVisible}
-        onClose={() => setIsCalendarVisible(false)}
-        onSave={(newDate) => {
-          setDate(
-            `${newDate.getDate()}.${newDate.getMonth() + 1}.${newDate.getFullYear()}`
-          );
-        }}
-      />
-
-      {/* НАСТРАИВАЕМАЯ РЕГУЛЯРНОСТЬ */}
-      <CustomRegularityModal
-        visible={isCustomRegularityVisible}
-        onClose={() => setIsCustomRegularityVisible(false)}
-        onSave={(start, int, period, end) => {
-          setRegularity(
-            `Настраиваемый (${int} ${period.toLowerCase()})`
-          );
-        }}
-      />
     </>
   );
 };
@@ -504,15 +451,8 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
 
-  infoColumnLeft: {
-    gap: 8,
-  },
-
-  infoColumnRight: {
-    alignItems: 'flex-end',
-    gap: 8,
-  },
-
+  link: { fontSize: 14, color: '#116F63', textDecorationLine: 'underline', marginBottom: 16 },
+  comment: { height: 'auto', minHeight: 31, maxHeight: 100, paddingVertical: 6 },
   infoLabel: {
     fontSize: 14,
     fontWeight: '500',
@@ -520,6 +460,7 @@ const styles = StyleSheet.create({
   },
 
   infoValue: {
+    flexShrink: 1,
     fontSize: 14,
     fontWeight: '500',
     color: '#000000',
@@ -527,18 +468,10 @@ const styles = StyleSheet.create({
 
   // Выбор статьи
   articleSelector: {
+    maxWidth: '76%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-
-  articleDropdown: {
-    backgroundColor: '#E5F0ED',
-    borderWidth: 1,
-    borderColor: '#116F63',
-    borderRadius: 8,
-    marginBottom: 16,
-    maxHeight: 160,
   },
 
   errorText: {
@@ -641,39 +574,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
     color: '#000000',
-  },
-
-  dropdownList: {
-    backgroundColor: '#E5F0ED',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#116F63',
-    marginBottom: 16,
-    overflow: 'hidden',
-  },
-
-  dropdownItem: {
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(0,0,0,0.05)',
-  },
-
-  dropdownRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-
-  dropdownText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#000000',
-  },
-
-  dropdownIconRight: {
-    width: 12,
-    height: 12,
   },
 
   notificationBox: {

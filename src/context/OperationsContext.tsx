@@ -1,98 +1,27 @@
+import React, { createContext, useContext, useState, useSyncExternalStore } from 'react';
+import { createFinance } from '../utils/finance';
+import type { Article } from '../utils/articles';
 
-import React, {
-  createContext,
-  useContext,
-  useRef,
-  useState,
-} from 'react';
+export type { Operation, NewOperation } from '../utils/finance';
 
-// Список статей приложения
-export const articles = [
-  { id: '1', name: 'Доходы', type: 'header' },
-  { id: '2', name: 'Подработка', type: 'row' },
-  { id: '3', name: 'Взятие займа', type: 'row' },
-  { id: '4', name: 'Баланс', type: 'balance' },
-  { id: '5', name: 'Расходы', type: 'header_expense' },
-  { id: '6', name: 'Еда', type: 'row' },
-  { id: '7', name: 'Транспорт', type: 'row' },
-  { id: '8', name: 'Аренда', type: 'row' },
-  { id: '9', name: 'Интернет', type: 'row' },
-  { id: '10', name: 'Мобильная связь', type: 'row' },
-  { id: '11', name: 'Развлечения', type: 'row' },
-  { id: '12', name: 'Депозиты', type: 'deposit' },
+const initialArticles: Article[] = [
+  { id: '2', name: 'Подработка', type: 'income' },
+  { id: '3', name: 'Взятие займа', type: 'income' },
+  { id: '6', name: 'Еда', type: 'expense' },
+  { id: '7', name: 'Транспорт', type: 'expense' },
+  { id: '8', name: 'Аренда', type: 'expense' },
+  { id: '9', name: 'Интернет', type: 'expense' },
+  { id: '10', name: 'Мобильная связь', type: 'expense' },
+  { id: '11', name: 'Развлечения', type: 'expense' },
 ];
 
-export interface Operation {
-  id: string;
-  articleId: string;
-  date: string;
-  amount: string;
-  comment: string;
-  isFact: boolean;
-  regularity?: string;
-  planName?: string;
-}
+type Finance = ReturnType<typeof createFinance>;
+type OperationsContextType = ReturnType<Finance['getSnapshot']> &
+  Omit<Finance, 'getSnapshot' | 'subscribe'> & {
+    getArticle: (id: string) => Article | undefined;
+  };
 
-type NewOperation = Omit<Operation, 'id'>;
-
-export interface Operation {
-  id: string;
-  articleId: string;
-  date: string;
-  amount: string;
-  comment: string;
-  isFact: boolean;
-  regularity?: string;
-  planName?: string;
-}
-
-
-interface OperationsContextType {
-  operations: Operation[];
-
-  addOperation: (
-    operation: Omit<Operation, 'id'>
-  ) => void;
-
-  updateOperation: (
-    id: string,
-    data: Pick<Operation, 'amount' | 'comment'>
-  ) => void;
-
-  deleteOperation: (id: string) => void;
-}
-
-
-const OperationsContext =
-  createContext<OperationsContextType | undefined>(undefined);
-
-// Сохраняем исходные тестовые операции
-const initialOperations: Operation[] = [
-  {
-    id: '1',
-    articleId: '3',
-    date: '2026-11-01',
-    amount: '1 000',
-    comment: 'Первый займ',
-    isFact: false,
-  },
-  {
-    id: '2',
-    articleId: '3',
-    date: '2026-11-08',
-    amount: '1 000',
-    comment: 'Второй займ',
-    isFact: true,
-  },
-  {
-    id: '3',
-    articleId: '6',
-    date: '2026-11-08',
-    amount: '5056',
-    comment: 'Продукты',
-    isFact: false,
-  },
-];
+const OperationsContext = createContext<OperationsContextType | undefined>(undefined);
 
 // Преобразование ДД.ММ.ГГГГ в YYYY-MM-DD
 export const toIsoDate = (
@@ -111,48 +40,13 @@ export const toIsoDate = (
 export const OperationsProvider: React.FC<{
   children: React.ReactNode;
 }> = ({ children }) => {
-  const [operations, setOperations] =
-    useState<Operation[]>(initialOperations);
-
-  const nextId = useRef(4);
-
-  const addOperation = (operation: NewOperation) => {
-    const id = String(nextId.current++);
-
-    setOperations((prev) => [
-      ...prev,
-      { ...operation, id },
-    ]);
-  };
-
-  const updateOperation = (
-    id: string,
-    data: Pick<Operation, 'amount' | 'comment'>
-  ) => {
-    setOperations((prev) =>
-      prev.map((operation) =>
-        operation.id === id
-          ? { ...operation, ...data }
-          : operation
-      )
-    );
-  };
-
-  const deleteOperation = (id: string) => {
-    setOperations((prev) =>
-      prev.filter((operation) => operation.id !== id)
-    );
-  };
+  const [finance] = useState(() => createFinance(initialArticles));
+  const { getSnapshot, subscribe, ...actions } = finance;
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const getArticle = (id: string) => snapshot.articles.find(item => item.id === id);
 
   return (
-    <OperationsContext.Provider
-      value={{
-        operations,
-        addOperation,
-        updateOperation,
-        deleteOperation,
-      }}
-    >
+    <OperationsContext.Provider value={{ ...snapshot, ...actions, getArticle }}>
       {children}
     </OperationsContext.Provider>
   );

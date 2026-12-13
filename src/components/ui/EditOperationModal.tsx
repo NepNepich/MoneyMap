@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, Modal, Pressable, TouchableWithoutFeedback, TextInput } from 'react-native';
+import { MoneyInput } from './MoneyInput';
 import { parseAmountToKopeyks, formatKopecks } from '../../utils/money';
 
 interface EditOperationModalProps {
@@ -7,7 +8,8 @@ interface EditOperationModalProps {
   onClose: () => void;
   initialData: { amount: string; comment: string; date: string } | null;
   articleName: string;
-  onSave: (newAmount: string, newComment: string) => void;
+  modeLabel: string;
+  onSave: (newAmount: string, newComment: string) => string | null;
 }
 
 // Функция форматирования даты (например, "8 ноября")
@@ -24,39 +26,36 @@ const formatDateToRussian = (dateStr: string) => {
   return dateStr;
 };
 
-export const EditOperationModal: React.FC<EditOperationModalProps> = ({
-  visible, onClose, initialData, articleName, onSave,
+export const EditOperationModal = (props: EditOperationModalProps) =>
+  props.visible ? <EditForm {...props} /> : null;
+
+const EditForm: React.FC<EditOperationModalProps> = ({
+  visible, onClose, initialData, articleName, modeLabel, onSave,
 }) => {
-  const [comment, setComment] = useState('');
-  const [amount, setAmount] = useState('');
+  const [comment, setComment] = useState(initialData?.comment ?? '');
+  const [amount, setAmount] = useState(initialData?.amount ?? '');
   const [amountError, setAmountError] = useState('');
 
-  // Очищаем поля при открытии, чтобы они были пустыми (как вы просили ранее)
-  useEffect(() => {
-    if (visible) {
-      setComment(initialData?.comment ?? '');
-      setAmount(initialData?.amount ?? '');
-      setAmountError('');
-    }
-  }, [visible, initialData?.amount, initialData?.comment]);
-
   const handleSave = () => {
-  const kopecks = parseAmountToKopeyks(amount);
+    const kopecks = parseAmountToKopeyks(amount);
 
-  if (kopecks === null || kopecks <= 0) {
-    setAmountError(
-      'Введите сумму больше нуля, не более двух знаков после запятой'
-    );
-    return;
-  }
+    if (kopecks === null || kopecks <= 0) {
+      setAmountError(
+        'Введите сумму больше нуля, не более двух знаков после запятой'
+      );
+      return;
+    }
 
-  setAmountError('');
-  onSave(formatKopecks(kopecks), comment);
-  onClose();
-};
+    const problem = onSave(formatKopecks(kopecks), comment);
+    if (problem) {
+      setAmountError(problem);
+      return;
+    }
+    onClose();
+  };
 
   return (
-    <Modal visible={visible} transparent={true} animationType="fade">
+    <Modal onRequestClose={onClose} visible={visible} transparent={true} animationType="fade">
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.overlay}>
           <TouchableWithoutFeedback>
@@ -70,13 +69,13 @@ export const EditOperationModal: React.FC<EditOperationModalProps> = ({
                 <View style={styles.infoColumnLeft}>
                   <Text style={styles.infoLabel}>Статья</Text>
                   <Text style={styles.infoLabel}>Дата</Text>
-                  <Text style={styles.infoLabel}>План</Text>
+                  <Text style={styles.infoLabel}>Режим</Text>
                 </View>
                 <View style={styles.infoColumnRight}>
                   <Text style={styles.infoValue}>{articleName}</Text>
                   {/* ДАТА В ФОРМАТЕ "8 НОЯБРЯ" */}
                   <Text style={styles.infoValue}>{formatDateToRussian(initialData?.date || '2026-11-08')}</Text>
-                  <Text style={styles.infoValue}>Основной</Text>
+                  <Text style={styles.infoValue} numberOfLines={1}>{modeLabel}</Text>
                 </View>
               </View>
 
@@ -92,7 +91,8 @@ export const EditOperationModal: React.FC<EditOperationModalProps> = ({
               />
 
               <Text style={styles.inputLabel}>Сумма, ₽</Text>
-              <TextInput
+              <MoneyInput
+                error={amountError}
                 style={styles.input}
                 value={amount}
                 onChangeText={(text) => {
@@ -103,12 +103,6 @@ export const EditOperationModal: React.FC<EditOperationModalProps> = ({
                 placeholder="Введите сумму"
                 placeholderTextColor="rgba(118, 112, 112, 0.5)"
               />
-
-              {amountError !== '' && (
-                <Text style={{ color: '#BD4E4E', marginBottom: 12 }}>
-                  {amountError}
-                </Text>
-              )}
 
               <View style={styles.actions}>
                 <Pressable style={styles.cancelButton} onPress={onClose}>

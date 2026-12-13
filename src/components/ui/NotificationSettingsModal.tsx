@@ -1,139 +1,92 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, Modal, Pressable, TouchableWithoutFeedback, TextInput, Image } from 'react-native';
+import { View, Text, Switch, Pressable, TextInput, Image } from 'react-native';
 import { CalendarModal } from './CalendarModal';
 import { TimePickerModal } from './TimePickerModal';
+import { FormModal, styles } from './FormModal';
+import { localDateKey, displayDate, displayTime, parseDate, validTime, type NotificationSettings } from '../../utils/schedule';
 
 const iconCalendar = require('../../assets/icon-calendar-green.png');
-const iconClock = require('../../assets/icon-clock.png'); 
-const iconChevronRight = require('../../assets/icon-chevron-right.png');
+const iconClock = require('../../assets/icon-clock.png');
 
-interface NotificationSettingsModalProps {
+export interface NotificationSettingsModalProps {
   visible: boolean;
+  value?: NotificationSettings;
   onClose: () => void;
-  onSave: () => void;
+  onSave: (settings: NotificationSettings) => void;
 }
 
-export const NotificationSettingsModal: React.FC<NotificationSettingsModalProps> = ({ visible, onClose, onSave }) => {
-  const [text, setText] = useState('');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
-  const [time, setTime] = useState('');
-  
-  const [isCalendarVisible, setIsCalendarVisible] = useState(false);
-  const [isTimeVisible, setIsTimeVisible] = useState(false);
-  const [dateTarget, setDateTarget] = useState<'start' | 'end'>('start');
+export const NotificationSettingsModal = (props: NotificationSettingsModalProps) =>
+  props.visible ? <Settings {...props} /> : null;
 
-  const openCalendar = (target: 'start' | 'end') => {
-    setDateTarget(target);
-    setIsCalendarVisible(true);
-  };
+function Settings({ value, onSave, onClose }: NotificationSettingsModalProps) {
+  const [enabled, setEnabled] = useState(value?.enabled ?? false);
+  const [message, setMessage] = useState(value?.message ?? '');
+  const [startDate, setStart] = useState(value?.startDate ?? null);
+  const [endDate, setEnd] = useState(value?.endDate ?? null);
+  const [time, setTime] = useState(value?.time ?? { hours: 9, minutes: 0 });
+  const [picker, setPicker] = useState<'start' | 'end' | 'time' | null>(null);
+  const [error, setError] = useState('');
+  const closePicker = () => { setPicker(null); setError(''); };
 
-  const handleSaveDate = (date: Date) => {
-    const formatted = `${date.getDate().toString().padStart(2, '0')}.${(date.getMonth() + 1).toString().padStart(2, '0')}.${date.getFullYear()}`;
-    if (dateTarget === 'start') setStartDate(formatted);
-    else setEndDate(formatted);
+  const save = () => {
+    if (enabled && ((startDate && !parseDate(startDate)) || (endDate && !parseDate(endDate)))) {
+      return setError('Проверьте даты уведомлений');
+    }
+    if (enabled && endDate && startDate && endDate < startDate) {
+      return setError('Дата окончания раньше даты начала');
+    }
+    if (!validTime(time)) return setError('Выберите корректное время');
+    onSave({ enabled, message, startDate, endDate, time });
+    onClose();
   };
 
   return (
-    <>
-      <Modal visible={visible} transparent={true} animationType="fade">
-        <TouchableWithoutFeedback onPress={onClose}>
-          <View style={styles.overlay}>
-            <TouchableWithoutFeedback>
-              <View style={styles.container}>
-                
-                <Text style={styles.title}>Настройка уведомлений</Text>
-                
-                {/* ПОЛОСКА-РАЗДЕЛИТЕЛЬ */}
-                <View style={styles.divider} />
-
-                <Text style={styles.inputLabel}>Текст уведомления</Text>
-                <TextInput 
-                  style={styles.input} 
-                  value={text} 
-                  onChangeText={setText} 
-                  placeholder="Введите комментарий" 
-                  placeholderTextColor="rgba(118, 112, 112, 0.5)" // СЕРЫЙ
-                />
-
-                <Text style={styles.inputLabel}>Дата начала</Text>
-                <Pressable style={styles.inputPressable} onPress={() => openCalendar('start')}>
-                  <Text style={[styles.inputText, !startDate && styles.placeholder]}>{startDate || 'Выберите дату'}</Text>
-                  <Image source={iconCalendar} style={styles.icon} resizeMode="contain" />
-                </Pressable>
-
-                <Text style={styles.inputLabel}>Дата окончания</Text>
-                <Pressable style={styles.inputPressable} onPress={() => openCalendar('end')}>
-                  <Text style={[styles.inputText, !endDate && styles.placeholder]}>{endDate || 'Выберите дату'}</Text>
-                  <Image source={iconCalendar} style={styles.icon} resizeMode="contain" />
-                </Pressable>
-
-                <Text style={styles.inputLabel}>Время уведомления</Text>
-                <Pressable style={styles.inputPressable} onPress={() => setIsTimeVisible(true)}>
-                  <Text style={[styles.inputText, !time && styles.placeholder]}>{time || 'Выберите время'}</Text>
-                  <Image source={iconClock} style={styles.icon} resizeMode="contain" />
-                </Pressable>
-
-                <View style={styles.actions}>
-                  <Pressable style={styles.cancelButton} onPress={onClose}>
-                    <Text style={styles.cancelButtonText}>Отмена</Text>
+    <FormModal title="Настройка уведомлений" onClose={onClose} onSave={save} error={error}
+      dialogs={<>
+        <CalendarModal visible={picker === 'start' || picker === 'end'}
+          value={parseDate(picker === 'start' ? startDate : endDate)}
+          minimumDate={picker === 'end' ? parseDate(startDate) : undefined}
+          onClose={closePicker}
+          onSave={date => (picker === 'start' ? setStart : setEnd)(localDateKey(date))} />
+        <TimePickerModal visible={picker === 'time'} value={time} onSave={setTime} onClose={closePicker} />
+      </>}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+        <Text style={styles.inputLabel}>Уведомления</Text>
+        <Switch accessibilityLabel="Уведомления" value={enabled} trackColor={{ true: '#116F63' }}
+          onValueChange={next => { setEnabled(next); setError(''); }} />
+      </View>
+      {enabled && (
+        <>
+          <Text style={styles.inputLabel}>Текст уведомления</Text>
+          <TextInput style={styles.input} value={message} onChangeText={setMessage} placeholder="Введите комментарий" />
+          {(['start', 'end'] as const).map(target => {
+            const date = target === 'start' ? startDate : endDate;
+            return (
+              <View key={target}>
+                <Text style={styles.inputLabel}>{target === 'start' ? 'Дата начала' : 'Дата окончания'}</Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <Pressable style={[styles.inputPressable, { flex: 1 }]} onPress={() => setPicker(target)}>
+                    <Text style={[styles.inputText, !date && styles.placeholder]}>{date ? displayDate(date) : 'Выберите дату'}</Text>
+                    <Image source={iconCalendar} style={styles.icon} />
                   </Pressable>
-                  <Pressable style={styles.saveButton} onPress={() => { onSave(); onClose(); }}>
-                    <Text style={styles.saveButtonText}>Сохранить</Text>
-                  </Pressable>
+                  {date && (
+                    <Pressable hitSlop={6} accessibilityLabel="Очистить дату" onPress={() => {
+                      (target === 'start' ? setStart : setEnd)(null);
+                      setError('');
+                    }}><Text style={styles.title}>×</Text></Pressable>
+                  )}
                 </View>
-
               </View>
-            </TouchableWithoutFeedback>
-          </View>
-        </TouchableWithoutFeedback>
-      </Modal>
-
-      <CalendarModal visible={isCalendarVisible} onClose={() => setIsCalendarVisible(false)} onSave={handleSaveDate} />
-      <TimePickerModal visible={isTimeVisible} onClose={() => setIsTimeVisible(false)} onSave={setTime} />
-    </>
+            );
+          })}
+          <Text style={styles.inputLabel}>Время уведомления</Text>
+          <Pressable style={styles.inputPressable} onPress={() => setPicker('time')}>
+            <Text style={styles.inputText}>{displayTime(time)}</Text>
+            <Image source={iconClock} style={styles.icon} />
+          </Pressable>
+        </>
+      )}
+    </FormModal>
   );
-};
-
-const styles = StyleSheet.create({
-  // ... (стили)
-  overlay: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.4)', justifyContent: 'center', alignItems: 'center' },
-  container: { width: 320, backgroundColor: '#FFFFFF', borderRadius: 20, padding: 20, borderWidth: 1, borderColor: '#D9D9D9' },
-  title: { fontSize: 18, fontWeight: '600', color: '#000000', marginBottom: 12 },
-  divider: { height: 1, backgroundColor: 'rgba(0, 0, 0, 0.15)', marginBottom: 16 }, // ПОЛОСКА
-  inputLabel: { fontSize: 14, fontWeight: '500', color: '#000000', marginBottom: 8 },
-  input: { 
-    width: '100%', 
-    height: 31, 
-    backgroundColor: '#E5F0ED', 
-    borderWidth: 1, 
-    borderColor: '#116F63', 
-    borderRadius: 8, 
-    paddingHorizontal: 12, 
-    fontSize: 13, 
-    fontWeight: '500', 
-    marginBottom: 16,
-    color: '#000000',
-  },
-  inputPressable: { 
-    width: '100%', 
-    height: 31, 
-    backgroundColor: '#E5F0ED', 
-    borderWidth: 1, 
-    borderColor: '#116F63', 
-    borderRadius: 8, 
-    paddingHorizontal: 12, 
-    flexDirection: 'row', 
-    alignItems: 'center', 
-    justifyContent: 'space-between', 
-    marginBottom: 16 
-  },
-  inputText: { fontSize: 13, fontWeight: '500', color: '#000000' },
-  placeholder: { color: 'rgba(118, 112, 112, 0.5)' }, // ОДИНАКОВЫЙ СЕРЫЙ ЦВЕТ
-  icon: { width: 16, height: 16 },
-  actions: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 10, gap: 10 },
-  cancelButton: { flex: 1, height: 39, backgroundColor: '#E5F0ED', borderRadius: 8, justifyContent: 'center', alignItems: 'center' },
-  cancelButtonText: { fontSize: 13, fontWeight: '500', color: '#116F63' },
-  saveButton: { flex: 1, height: 39, backgroundColor: '#116F63', borderRadius: 8, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#2D871F' },
-  saveButtonText: { fontSize: 13, fontWeight: '500', color: '#FFFFFF' },
-});
+}

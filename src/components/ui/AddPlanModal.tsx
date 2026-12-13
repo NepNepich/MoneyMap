@@ -1,48 +1,59 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, Text, StyleSheet, Modal, Pressable, TouchableWithoutFeedback, TextInput } from 'react-native';
 
 interface AddPlanModalProps {
   visible: boolean;
   onClose: () => void;
-  onSave: (planName: string) => void;
+  initialName?: string;
+  onSave: (planName: string) => string | null;
 }
 
-export const AddPlanModal: React.FC<AddPlanModalProps> = ({ visible, onClose, onSave }) => {
-  const [planName, setPlanName] = useState('');
+export const AddPlanModal = (props: AddPlanModalProps) =>
+  props.visible ? <PlanForm {...props} /> : null;
+
+function PlanForm({ initialName, onClose, onSave }: AddPlanModalProps) {
+  const [planName, setPlanName] = useState(initialName ?? '');
+  const [error, setError] = useState('');
+  const submitting = useRef(false);
 
   const handleSave = () => {
-    if (planName.trim()) {
-      onSave(planName);
-      setPlanName(''); // Очищаем поле
+    if (submitting.current) return;
+    submitting.current = true;
+    const problem = onSave(planName);
+    if (problem) {
+      submitting.current = false;
+      setError(problem);
+      return;
     }
     onClose();
   };
 
   return (
-    <Modal visible={visible} transparent={true} animationType="fade">
+    <Modal visible onRequestClose={onClose} transparent={true} animationType="fade">
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.overlay}>
           <TouchableWithoutFeedback>
             <View style={styles.container}>
               
-              <Text style={styles.title}>Добавить план</Text>
+              <Text style={styles.title}>{initialName ? 'Переименовать план' : 'Создать план'}</Text>
               <View style={styles.divider} />
 
               <Text style={styles.inputLabel}>Название</Text>
               <TextInput
                 style={styles.input}
                 value={planName}
-                onChangeText={setPlanName}
+                onChangeText={name => { setPlanName(name); setError(''); }}
                 placeholder="Введите название"
                 placeholderTextColor="rgba(17, 111, 99, 0.4)" // Цвет плейсхолдера из макета
               />
 
+              {!!error && <Text accessibilityRole="alert" style={{ color: '#BD4E4E', marginBottom: 8 }}>{error}</Text>}
               <View style={styles.actions}>
                 <Pressable style={styles.cancelButton} onPress={onClose}>
                   <Text style={styles.cancelButtonText}>Отмена</Text>
                 </Pressable>
                 <Pressable style={styles.saveButton} onPress={handleSave}>
-                  <Text style={styles.saveButtonText}>Сохранить</Text>
+                  <Text style={styles.saveButtonText}>{initialName ? 'Сохранить' : 'Создать'}</Text>
                 </Pressable>
               </View>
 
@@ -52,7 +63,7 @@ export const AddPlanModal: React.FC<AddPlanModalProps> = ({ visible, onClose, on
       </TouchableWithoutFeedback>
     </Modal>
   );
-};
+}
 
 const styles = StyleSheet.create({
   overlay: {
@@ -63,7 +74,8 @@ const styles = StyleSheet.create({
   },
   container: {
     width: 320,
-    height: 259,
+    maxWidth: '94%',
+    minHeight: 259,
     backgroundColor: '#FFFFFF',
     borderRadius: 20,
     padding: 20,

@@ -1,9 +1,10 @@
-import { View, Text } from 'react-native';
+import { useRouter } from 'expo-router';
+import { AddOperationModal } from '../components/ui/AddOperationModal';
 
 export default function AddOperation() {
-    return (
-        <View>
-            <Text>Add Operation</Text>
-        </View>
-    )
+  const router = useRouter();
+  return <AddOperationModal visible onClose={() => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/home');
+  }} />;
 }

@@ -6,13 +6,20 @@ import {
   StyleSheet,
   Pressable,
   Image,
-  ScrollView,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 
+import { useAccounts, formatAccountBalance } from '../../context/AccountsContext';
+import { useOperations } from '../../context/OperationsContext';
+import { displayDate, localDateKey } from '../../utils/schedule';
+import { articleBalance } from '../../utils/operationTotals';
 import { IconButton } from './IconButton';
 import { CalendarModal } from './CalendarModal';
 import { ViewTypeModal } from './ViewTypeModal';
+import { mainPlanId } from '../../utils/finance';
+import type { planSummary } from '../../utils/table';
+import { SelectModal } from './SelectModal';
+import { ConfirmModal } from './ConfirmModal';
 import { AddPlanModal } from './AddPlanModal';
 
 const iconCalendar = require('../../assets/icon-calendar.png');
@@ -23,8 +30,7 @@ interface TopPanelProps {
   selectedDate: Date;
   isFact: boolean;
   viewType: 'Неделя' | 'Месяц' | 'Квартал' | 'Год';
-  selectedPlan: string;
-  onPlanChange: (planName: string) => void;
+  forecast: ReturnType<typeof planSummary>;
   onMenuPress: () => void;
   onDateChange: (date: Date) => void;
   onViewChange: (
@@ -33,64 +39,44 @@ interface TopPanelProps {
   onIsFactChange: (isFact: boolean) => void;
 }
 
-const INITIAL_PLANS = [
-  'Основной план',
-  'План на отпуск',
-  'Накопления',
-  'На машину',
-];
 
 export const TopPanel: React.FC<TopPanelProps> = ({
   selectedDate,
   isFact,
   viewType,
-  selectedPlan,
+  forecast,
   onMenuPress,
   onDateChange,
   onViewChange,
   onIsFactChange,
-  onPlanChange,
 }) => {
+  const { totalBalanceKopecks } = useAccounts();
+  const { articles, operations, plans, activePlanId, getPlan, selectPlan, savePlan, deletePlan } = useOperations();
+  const active = getPlan(activePlanId);
+  const [dialog, setDialog] = useState<'list' | 'create' | 'rename' | 'delete' | null>(null);
+  const [error, setError] = useState('');
+  const close = () => setDialog(null);
+  const openPlans = () => { setError(''); setDialog('list'); };
+  const summary = (type: 'credit' | 'deposit') => {
+    const total = articleBalance(type, articles, operations, activePlanId, isFact);
+    return typeof total === 'number' ? formatAccountBalance(total) : total;
+  };
+
   const [isCalendarVisible, setIsCalendarVisible] =
     useState(false);
 
   const [isViewTypeVisible, setIsViewTypeVisible] =
     useState(false);
 
-  // СПИСОК ПЛАНОВ
-  const [plans, setPlans] = useState<string[]>(INITIAL_PLANS);
-
-  // ОТКРЫТИЕ СПИСКА
-  const [isPlanOpen, setIsPlanOpen] = useState(false);
-
-  // ОКНО СОЗДАНИЯ ПЛАНА
-  const [isAddPlanVisible, setIsAddPlanVisible] =
-    useState(false);
-
-  // ВЫБОР ПЛАНА
-  const handleSelectPlan = (planName: string) => {
-    onPlanChange(planName);
-    setIsPlanOpen(false);
-  };
-
-  // СОЗДАНИЕ НОВОГО ПЛАНА
-  const handleAddPlan = (newPlanName: string) => {
-    const name = newPlanName.trim();
-
-    if (!name) return;
-
-    setPlans((prev) => {
-      if (prev.includes(name)) {
-        return prev;
-      }
-
-      return [...prev, name];
-    });
-
-    onPlanChange(name);
-    setIsPlanOpen(false);
-    setIsAddPlanVisible(false);
-  };
+  const cards = isFact ? [
+    ['Баланс', formatAccountBalance(totalBalanceKopecks)],
+    ['Накопления', summary('deposit')],
+    ['Задолженность', summary('credit')],
+  ] : [
+    ['Доходы', forecast.income + ' ₽'],
+    ['Расходы', forecast.expense + ' ₽'],
+    ['Разница', forecast.difference + ' ₽'],
+  ];
 
   return (
     <>
@@ -120,11 +106,8 @@ export const TopPanel: React.FC<TopPanelProps> = ({
                 resizeMode="contain"
               />
 
-              <Text style={styles.filterText}>
-                {selectedDate.toLocaleDateString('ru-RU', {
-                  month: 'long',
-                  year: 'numeric',
-                })}
+              <Text style={styles.filterText} numberOfLines={1} adjustsFontSizeToFit>
+                {displayDate(localDateKey(selectedDate))}
               </Text>
             </View>
 
@@ -140,7 +123,7 @@ export const TopPanel: React.FC<TopPanelProps> = ({
             style={styles.buttonNarrowRight}
             onPress={() => setIsViewTypeVisible(true)}
           >
-            <Text style={styles.filterText}>Вид</Text>
+            <Text style={styles.filterText} numberOfLines={1} adjustsFontSizeToFit>{viewType}</Text>
 
             <Image
               source={iconChevron}
@@ -159,9 +142,9 @@ export const TopPanel: React.FC<TopPanelProps> = ({
               style={[
                 styles.buttonWideLeft,
                 { width: '100%' },
-                isPlanOpen && styles.buttonWideActive,
+                dialog === 'list' && styles.buttonWideActive,
               ]}
-              onPress={() => setIsPlanOpen(!isPlanOpen)}
+              onPress={openPlans}
             >
               <View style={styles.buttonContent}>
                 <Image
@@ -174,7 +157,7 @@ export const TopPanel: React.FC<TopPanelProps> = ({
                   style={styles.filterText}
                   numberOfLines={1}
                 >
-                  {selectedPlan}
+                  {active?.name ?? 'Выберите план'}
                 </Text>
               </View>
 
@@ -182,7 +165,7 @@ export const TopPanel: React.FC<TopPanelProps> = ({
                 source={iconChevron}
                 style={[
                   styles.chevronIcon,
-                  isPlanOpen && {
+                  dialog === 'list' && {
                     transform: [{ rotate: '180deg' }],
                   },
                 ]}
@@ -190,43 +173,6 @@ export const TopPanel: React.FC<TopPanelProps> = ({
               />
             </Pressable>
 
-            {/* ВЫПАДАЮЩИЙ СПИСОК ПЛАНОВ */}
-            {isPlanOpen && (
-              <View style={styles.dropdownContainer}>
-                <ScrollView
-                  style={styles.plansScroll}
-                  nestedScrollEnabled={true}
-                  showsVerticalScrollIndicator={false}
-                >
-                  {plans.map((plan) => (
-                    <Pressable
-                      key={plan}
-                      style={styles.planItem}
-                      onPress={() => handleSelectPlan(plan)}
-                    >
-                      <Text style={styles.planItemText}>
-                        {plan}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-
-                <View style={styles.divider} />
-
-                {/* СОЗДАТЬ ПЛАН */}
-                <Pressable
-                  style={styles.createPlanButton}
-                  onPress={() => {
-                    setIsPlanOpen(false);
-                    setIsAddPlanVisible(true);
-                  }}
-                >
-                  <Text style={styles.createPlanText}>
-                    Создать план
-                  </Text>
-                </Pressable>
-              </View>
-            )}
           </View>
 
           {/* ПЕРЕКЛЮЧАТЕЛЬ ФАКТ / ПЛАН */}
@@ -242,27 +188,18 @@ export const TopPanel: React.FC<TopPanelProps> = ({
 
         {/* КАРТОЧКИ */}
         <View style={styles.cardsRow}>
-          <View style={styles.card}>
-            <Text style={styles.cardLabel}>Баланс</Text>
-            <Text style={styles.cardValue}>2 500 ₽</Text>
-          </View>
-
-          <View style={styles.card}>
-            <Text style={styles.cardLabel}>Накопления</Text>
-            <Text style={styles.cardValue}>10 000 ₽</Text>
-          </View>
-
-          <View style={styles.card}>
-            <Text style={styles.cardLabel}>
-              Задолженность
-            </Text>
-            <Text style={styles.cardValue}>0 ₽</Text>
-          </View>
+          {cards.map(([label, amount]) => (
+            <View key={label} style={styles.card}>
+              <Text style={styles.cardLabel}>{label}</Text>
+              <Text style={styles.cardValue} numberOfLines={1} adjustsFontSizeToFit>{amount}</Text>
+            </View>
+          ))}
         </View>
       </LinearGradient>
 
       {/* КАЛЕНДАРЬ */}
       <CalendarModal
+        value={selectedDate}
         visible={isCalendarVisible}
         onClose={() => setIsCalendarVisible(false)}
         onSave={(date) => {
@@ -275,16 +212,45 @@ export const TopPanel: React.FC<TopPanelProps> = ({
         visible={isViewTypeVisible}
         onClose={() => setIsViewTypeVisible(false)}
         currentValue={viewType}
-        onSelect={(value) => {
-          onViewChange(value as typeof viewType);
-        }}
+        onSelect={onViewChange}
       />
 
-      {/* ДОБАВЛЕНИЕ ПЛАНА */}
-      <AddPlanModal
-        visible={isAddPlanVisible}
-        onClose={() => setIsAddPlanVisible(false)}
-        onSave={handleAddPlan}
+      <SelectModal visible={dialog === 'list'} title="Финансовые планы"
+        items={plans} selectedKey={activePlanId} getKey={plan => plan.id} getLabel={plan => plan.name}
+        onClose={close} error={error}
+        onSelect={plan => setError(selectPlan(plan.id) ?? '')}
+        create={{ label: 'Создать план', onPress: () => setDialog('create') }}
+        footer={active && (
+          <>
+            <View style={styles.divider} />
+            <Text style={styles.planItemText}>Выбран план «{active.name}»</Text>
+            <Pressable style={styles.createPlanButton} onPress={() => setDialog('rename')}>
+              <Text style={styles.createPlanText}>Переименовать</Text>
+            </Pressable>
+            {active.id !== mainPlanId && (
+              <Pressable style={styles.createPlanButton} onPress={() => setDialog('delete')}>
+                <Text style={[styles.createPlanText, { color: '#BD4E4E' }]}>Удалить план</Text>
+              </Pressable>
+            )}
+          </>
+        )}
+      />
+      <AddPlanModal visible={dialog === 'create' || dialog === 'rename'} onClose={close}
+        initialName={dialog === 'rename' ? active?.name : undefined}
+        onSave={name => {
+          const problem = savePlan(name, dialog === 'rename' ? activePlanId : undefined);
+          if (!problem && dialog === 'create') onIsFactChange(false);
+          return problem;
+        }}
+      />
+      <ConfirmModal visible={dialog === 'delete'} title="Удалить план?" destructive
+        message={`Удалить «${active?.name}» и выбрать основной план? Удалить можно только пустой план. Счета и фактические операции сохранятся.`}
+        confirmText="Удалить" onCancel={close}
+        onConfirm={() => {
+          const problem = deletePlan(activePlanId);
+          if (problem) { setError(problem); setDialog('list'); }
+          else close();
+        }}
       />
     </>
   );
@@ -359,6 +325,7 @@ const styles = StyleSheet.create({
   },
 
   filterText: {
+    flexShrink: 1,
     color: '#FFFFFF',
     fontSize: 18,
     fontWeight: '600',
@@ -375,37 +342,10 @@ const styles = StyleSheet.create({
     zIndex: 100,
   },
 
-  dropdownContainer: {
-    position: 'absolute',
-    top: 71,
-    left: 0,
-    right: 0,
-    backgroundColor: '#4A9A7E',
-    borderBottomLeftRadius: 16,
-    borderBottomRightRadius: 16,
-    padding: 12,
-    paddingTop: 8,
-    zIndex: 999,
-    elevation: 10,
-  },
-
-  plansScroll: {
-    maxHeight: 280,
-  },
-
-  planItem: {
-    width: '100%',
-    height: 60,
-    backgroundColor: '#E5F0ED',
-    borderRadius: 16,
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-    marginBottom: 8,
-  },
-
   planItemText: {
-    fontSize: 20,
+    fontSize: 15,
     fontWeight: '500',
+    marginBottom: 8,
     color: '#116F63',
   },
 

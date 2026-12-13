@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, Modal, Pressable, TouchableWithoutFeedback } from 'react-native';
+import { View, Text, StyleSheet, Modal, Pressable, TouchableWithoutFeedback, ScrollView } from 'react-native';
 
-interface CalendarModalProps {
+import { weekdays } from '../../utils/schedule';
+
+export interface CalendarModalProps {
+  value?: Date | null;
+  minimumDate?: Date;
+  maximumDate?: Date;
   visible: boolean;
   onClose: () => void;
   onSave: (date: Date) => void;
@@ -9,14 +14,29 @@ interface CalendarModalProps {
 
 const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 
-export const CalendarModal: React.FC<CalendarModalProps> = ({ visible, onClose, onSave }) => {
-  // Состояние текущего отображаемого месяца (начинаем с Ноября 2026)
-  const [viewDate, setViewDate] = useState(new Date); 
-  // Состояние выбранной даты
-  const [selectedDate, setSelectedDate] = useState<Date | null>(new Date);
+export const CalendarModal = (props: CalendarModalProps) =>
+  props.visible ? <Calendar {...props} /> : null;
 
+function dayStart(date?: Date | null) {
+  if (!date || !Number.isFinite(date.getTime())) return undefined;
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
+function Calendar({ value, minimumDate, maximumDate, onClose, onSave }: CalendarModalProps) {
+  const today = new Date();
+  const min = dayStart(minimumDate);
+  const max = dayStart(maximumDate);
+  const initial = dayStart(value) ?? new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const [selectedDate, setSelectedDate] = useState(
+    min && initial < min ? min : max && initial > max ? max : initial
+  );
+  const [viewDate, setViewDate] = useState(selectedDate);
+  const allowed = (date: Date) => (!min || date >= min) && (!max || date <= max);
   const year = viewDate.getFullYear();
   const month = viewDate.getMonth();
+
+  const canGoBack = !min || new Date(year, month, 0) >= min;
+  const canGoForward = !max || new Date(year, month + 1, 1) <= max;
 
   // Логика перелистывания
   const handlePrevMonth = () => {
@@ -52,81 +72,86 @@ export const CalendarModal: React.FC<CalendarModalProps> = ({ visible, onClose, 
     days.push({ day: i, isCurrentMonth: false });
   }
 
-  const handleDayPress = (day: number, isCurrentMonth: boolean) => {
-    if (!isCurrentMonth) return;
-    setSelectedDate(new Date(year, month, day));
-  };
-
   const handleSave = () => {
-    if (selectedDate) onSave(selectedDate);
+    if (!allowed(selectedDate)) return;
+    onSave(selectedDate);
     onClose();
   };
 
   return (
-    <Modal visible={visible} transparent={true} animationType="fade">
+    <Modal visible onRequestClose={onClose} transparent={true} animationType="fade">
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.overlay}>
           <TouchableWithoutFeedback>
             <View style={styles.container}>
-              
-              {/* Шапка с перелистыванием */}
-              <View style={styles.header}>
-                <Pressable onPress={handlePrevMonth} hitSlop={10} style={styles.arrowButton}>
-                  <Text style={styles.arrowText}>{'<'}</Text>
-                </Pressable>
-                
-                <Text style={styles.title}>
-                  {MONTHS[month]} {year}
-                </Text>
-                
-                <Pressable onPress={handleNextMonth} hitSlop={10} style={styles.arrowButton}>
-                  <Text style={styles.arrowText}>{'>'}</Text>
-                </Pressable>
-              </View>
+              <ScrollView showsVerticalScrollIndicator={false}>
 
-              {/* Сетка */}
-              <View style={styles.grid}>
-                {days.map((item, index) => {
-                  const isSelected = item.isCurrentMonth && 
-                                     selectedDate?.getDate() === item.day && 
-                                     selectedDate?.getMonth() === month && 
-                                     selectedDate?.getFullYear() === year;
-                  
-                  // Проверка на "сегодня" (временно привязано к 8 числу, как в макете)
-                  const isToday = item.isCurrentMonth && item.day === 8 && month === 10 && year === 2026;
+                {/* Шапка с перелистыванием */}
+                <View style={styles.header}>
+                  <Pressable disabled={!canGoBack} onPress={handlePrevMonth} hitSlop={10} style={styles.arrowButton}>
+                    <Text style={styles.arrowText}>{'<'}</Text>
+                  </Pressable>
 
-                  return (
-                    <Pressable
-                      key={index}
-                      onPress={() => handleDayPress(item.day, item.isCurrentMonth)}
-                      style={[
-                        styles.dayCell,
-                        isSelected && styles.selectedDayCell,
-                        isToday && styles.currentDayCell,
-                        !item.isCurrentMonth && styles.disabledDayCell
-                      ]}
-                    >
-                      <Text style={[
-                        styles.dayText, 
-                        isSelected && styles.selectedDayText,
-                        !item.isCurrentMonth && styles.disabledDayText
-                      ]}>
-                        {item.day}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+                  <Text style={styles.title}>
+                    {MONTHS[month]} {year}
+                  </Text>
 
-              <View style={styles.actions}>
-                <Pressable style={styles.cancelButton} onPress={onClose}>
-                  <Text style={styles.cancelButtonText}>Отмена</Text>
-                </Pressable>
-                <Pressable style={styles.saveButton} onPress={handleSave}>
-                  <Text style={styles.saveButtonText}>Сохранить</Text>
-                </Pressable>
-              </View>
+                  <Pressable disabled={!canGoForward} onPress={handleNextMonth} hitSlop={10} style={styles.arrowButton}>
+                    <Text style={styles.arrowText}>{'>'}</Text>
+                  </Pressable>
+                </View>
 
+                <View style={styles.grid}>
+                  {weekdays.map(label => <Text style={styles.weekday} key={label}>{label}</Text>)}
+                </View>
+                <View style={styles.grid}>
+                  {days.map((item, index) => {
+                    const isSelected = item.isCurrentMonth &&
+                                       selectedDate?.getDate() === item.day &&
+                                       selectedDate?.getMonth() === month &&
+                                       selectedDate?.getFullYear() === year;
+
+                    const isToday = item.isCurrentMonth && today.getDate() === item.day &&
+                      today.getMonth() === month && today.getFullYear() === year;
+                    const date = new Date(year, month, item.day);
+                    const disabled = !item.isCurrentMonth || !allowed(date);
+
+                    return (
+                      <Pressable
+                        key={index}
+                        disabled={disabled}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: isSelected, disabled }}
+                        onPress={() => setSelectedDate(date)}
+                        style={[
+                          styles.dayCell,
+                          isSelected && styles.selectedDayCell,
+                          isToday && styles.currentDayCell,
+                          disabled && styles.disabledDayCell
+                        ]}
+                      >
+                        <Text style={[
+                          styles.dayText,
+                          isSelected && styles.selectedDayText,
+                          disabled && styles.disabledDayText
+                        ]}>
+                          {item.day}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <View style={styles.actions}>
+                  <Pressable style={styles.cancelButton} onPress={onClose}>
+                    <Text style={styles.cancelButtonText}>Отмена</Text>
+                  </Pressable>
+                  <Pressable disabled={!allowed(selectedDate)} style={styles.saveButton} onPress={handleSave}>
+                    <Text style={styles.saveButtonText}>Сохранить</Text>
+                  </Pressable>
+                </View>
+
+              </ScrollView>
             </View>
           </TouchableWithoutFeedback>
         </View>
@@ -144,6 +169,8 @@ const styles = StyleSheet.create({
   },
   container: {
     width: 320,
+    maxWidth: '98%',
+    maxHeight: '94%',
     backgroundColor: '#FFFFFF',
     borderRadius: 24,
     padding: 16,
@@ -177,15 +204,16 @@ const styles = StyleSheet.create({
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    width: '100%', 
+    width: '100%',
   },
+  weekday: { width: '14.28%', color: '#116F63', textAlign: 'center', fontWeight: '600' },
   dayCell: {
-    width: 38,
+    width: '13.28%',
     height: 40,
     borderRadius: 8,
     justifyContent: 'center',
     alignItems: 'center',
-    marginHorizontal: 1, 
+    marginHorizontal: '0.5%',
     marginVertical: 4,
     borderWidth: 1,
     borderColor: '#116F63',
@@ -196,10 +224,11 @@ const styles = StyleSheet.create({
   },
   currentDayCell: {
     borderWidth: 2,
+    borderColor: '#12A58B',
   },
   disabledDayCell: {
-    backgroundColor: 'rgba(246, 248, 252, 0.3)', 
-    borderColor: 'rgba(17, 111, 99, 0.3)', 
+    backgroundColor: 'rgba(246, 248, 252, 0.3)',
+    borderColor: 'rgba(17, 111, 99, 0.3)',
   },
   dayText: {
     fontSize: 20,
@@ -215,11 +244,11 @@ const styles = StyleSheet.create({
   actions: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginTop: 24, 
+    marginTop: 24,
     paddingHorizontal: 8,
   },
   cancelButton: {
-    width: 131,
+    width: '48%',
     height: 39,
     backgroundColor: '#E5F0ED',
     borderRadius: 8,
@@ -232,7 +261,7 @@ const styles = StyleSheet.create({
     color: '#116F63',
   },
   saveButton: {
-    width: 131,
+    width: '48%',
     height: 39,
     backgroundColor: '#116F63',
     borderRadius: 8,

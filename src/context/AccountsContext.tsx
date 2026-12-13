@@ -2,8 +2,9 @@
 import React, {
   createContext,
   useContext,
-  useState,
 } from 'react';
+import { useOperations } from './OperationsContext';
+import { accountTotal } from '../utils/finance';
 
 export interface Account {
   id: string;
@@ -17,31 +18,10 @@ interface AccountsContextType {
   addAccount: (
     title: string,
     balanceKopecks: number
-  ) => void;
-  updateAccount: (id: string, changes: Omit<Account, 'id'>) => void;
+  ) => string | null;
+  updateAccount: (id: string, changes: Omit<Account, 'id'>) => string | null;
   totalBalanceKopecks: number;
 }
-
-const initialAccounts: Account[] = [
-  {
-    id: '1',
-    title: 'Счет №1',
-    subtitle: 'Основной счет',
-    balanceKopecks: 1000000,
-  },
-  {
-    id: '2',
-    title: 'Счет №2',
-    subtitle: 'Основной счет',
-    balanceKopecks: 500000,
-  },
-  {
-    id: '3',
-    title: 'Счет №3',
-    subtitle: 'Основной счет',
-    balanceKopecks: 2050000,
-  },
-];
 
 const AccountsContext = createContext<
   AccountsContextType | undefined
@@ -58,33 +38,11 @@ export const formatAccountBalance = (
 export const AccountsProvider: React.FC<{
   children: React.ReactNode;
 }> = ({ children }) => {
-  const [accounts, setAccounts] =
-    useState<Account[]>(initialAccounts);
-
-  const addAccount = (
-    title: string,
-    balanceKopecks: number
-  ) => {
-    const newAccount: Account = {
-      id: `${Date.now()}-${Math.random()}`,
-      title: title.trim(),
-      subtitle: 'Основной счет',
-      balanceKopecks,
-    };
-
-    setAccounts((prev) => [...prev, newAccount]);
-  };
-
-  const updateAccount = (id: string, changes: Omit<Account, 'id'>) => {
-    setAccounts((prev) => prev.map((account) =>
-      account.id === id ? { ...account, ...changes } : account
-    ));
-  };
-
-  const totalBalanceKopecks = accounts.reduce(
-    (sum, account) => sum + account.balanceKopecks,
-    0
-  );
+  const { accounts, saveAccount } = useOperations();
+  const addAccount = (title: string, balanceKopecks: number) =>
+    saveAccount({ title: title.trim(), subtitle: 'Основной счет', balanceKopecks });
+  const updateAccount = (id: string, changes: Omit<Account, 'id'>) => saveAccount(changes, id);
+  const totalBalanceKopecks = accountTotal(accounts);
 
   return (
     <AccountsContext.Provider

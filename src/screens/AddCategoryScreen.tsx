@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, Text, StyleSheet, KeyboardAvoidingView, Platform, ScrollView, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { MoneyInput } from '../components/ui/MoneyInput';
+import { parseDate } from '../utils/schedule';
 import { AppTextField } from '../components/ui/AppTextField';
 import { AppDateField } from '../components/ui/AppDateField';
 import { TabButton } from '../components/ui/TabButton';
@@ -9,7 +11,10 @@ import { IconButton } from '../components/ui/IconButton';
 import { CalendarModal } from '../components/ui/CalendarModal'; // Импорт календаря
 import { useMenu } from '../context/MenuContext';
 import { colors } from '../theme/tokens';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useOperations } from '../context/OperationsContext';
+import { articleLabels, parseArticle } from '../utils/articles';
+import { formatKopecks } from '../utils/money';
 
 const iconCategory = require('../assets/icon-category.png');
 const iconDeposit = require('../assets/icon-deposit.png');
@@ -19,24 +24,65 @@ type TabType = 'category' | 'deposit' | 'credit';
 
 export const AddCategoryScreen: React.FC = () => {
   const { openMenu } = useMenu();
-  const [activeTab, setActiveTab] = useState<TabType>('category');
-
   const router = useRouter();
-  
-  // Поля формы
-  const [name, setName] = useState('');
-  const [amount, setAmount] = useState('');
-  const [percent, setPercent] = useState('');
-  const [type, setType] = useState('');
-  const [date, setDate] = useState('');
-
-  // Состояние для календаря
+  const { articleId, category: initialCategory } = useLocalSearchParams<{
+    articleId?: string;
+    category?: string;
+  }>();
+  const { getArticle, saveArticle } = useOperations();
+  const editing = articleId !== undefined;
+  const article = editing ? getArticle(articleId) : undefined;
+  const terms = article && 'initialKopecks' in article ? article : undefined;
+  const [activeTab, setActiveTab] = useState<TabType>(terms?.type ?? 'category');
+  const [category, setCategory] = useState<'income' | 'expense'>(
+    (article?.type ?? initialCategory) === 'expense' ? 'expense' : 'income'
+  );
+  const [name, setName] = useState(article?.name ?? '');
+  const [amount, setAmount] = useState(terms ? formatKopecks(terms.initialKopecks).replace('.', ',') : '');
+  const [percent, setPercent] = useState(terms?.rate ?? '');
+  const [date, setDate] = useState(article?.type === 'credit' ? article.date ?? '' : '');
   const [isCalendarVisible, setIsCalendarVisible] = useState(false);
+  const [error, setError] = useState('');
+  const saving = useRef(false);
 
-  const handleSave = () => console.log('Сохранение:', { activeTab, name, amount, percent, type, date });
   const handleCancel = () => {
-    router.back();
-    console.log('Отмена');
+    if (router.canGoBack()) router.back();
+    else router.replace('/');
+  };
+
+  const selectTab = (tab: TabType) => {
+    if (editing || activeTab === tab) return;
+    setActiveTab(tab);
+    setError('');
+    setAmount('');
+    setPercent('');
+    setDate('');
+  };
+
+  const handleSave = () => {
+    if (saving.current || (editing && !article)) return;
+    const data = parseArticle({
+      type: activeTab === 'category' ? category : activeTab,
+      name, amount, percent, date,
+    });
+    if (typeof data === 'string') {
+      setError(data);
+      return;
+    }
+    saving.current = true;
+    try {
+      const problem = saveArticle(data, articleId);
+      if (problem) {
+        setError(problem);
+        saving.current = false;
+        return;
+      }
+    } catch {
+      setError('Не удалось сохранить статью. Попробуйте еще раз');
+      saving.current = false;
+      return;
+    }
+    handleCancel();
   };
 
   // Открытие календаря
@@ -53,49 +99,67 @@ export const AddCategoryScreen: React.FC = () => {
   return (
     <SafeAreaView style={styles.safeArea}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.container}>
-        
+
         {/* Шапка */}
         <View style={styles.header}>
-          <Text style={styles.screenTitle}>Добавить статью</Text>
+          <Text style={styles.screenTitle} numberOfLines={1} adjustsFontSizeToFit>{editing ? 'Изменить статью' : 'Добавить статью'}</Text>
           <IconButton onPress={openMenu} />
         </View>
 
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+
           {/* Блок вкладок */}
-          <View style={styles.tabsRow}>
-            <TabButton 
-              iconSource={iconCategory} 
-              label="Категория" 
-              isSelected={activeTab === 'category'} 
-              onPress={() => setActiveTab('category')} 
-            />
-            <TabButton 
-              iconSource={iconDeposit} 
-              label="Депозит" 
-              isSelected={activeTab === 'deposit'} 
-              onPress={() => setActiveTab('deposit')} 
-            />
-            <TabButton 
-              iconSource={iconCredit} 
-              label="Кредит" 
-              isSelected={activeTab === 'credit'} 
-              onPress={() => setActiveTab('credit')} 
-            />
-          </View>
+          {editing ? (
+            <Text style={styles.kind}>{article ? articleLabels[article.type] : 'Статья не найдена'}</Text>
+          ) : (
+            <View style={styles.tabsRow}>
+              <TabButton
+                iconSource={iconCategory}
+                label="Категория"
+                isSelected={activeTab === 'category'}
+                onPress={() => selectTab('category')}
+              />
+              <TabButton
+                iconSource={iconDeposit}
+                label="Депозит"
+                isSelected={activeTab === 'deposit'}
+                onPress={() => selectTab('deposit')}
+              />
+              <TabButton
+                iconSource={iconCredit}
+                label="Кредит"
+                isSelected={activeTab === 'credit'}
+                onPress={() => selectTab('credit')}
+              />
+            </View>
+          )}
 
           {/* УСЛОВНЫЙ РЕНДЕРИНГ ПОЛЕЙ */}
-          
+
           {activeTab === 'category' && (
             <>
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>Название категории</Text>
                 <AppTextField placeholder="Введите название" value={name} onChangeText={setName} />
               </View>
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>Тип</Text>
-                <AppTextField placeholder="Выберите тип" value={type} onChangeText={setType} />
-              </View>
+              {!editing && (
+                <View style={styles.inputGroup}>
+                  <Text style={styles.label}>Тип</Text>
+                  <View style={styles.choices}>
+                    {(['income', 'expense'] as const).map(kind => (
+                      <Pressable
+                        key={kind}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: category === kind }}
+                        style={[styles.cancelButton, styles.choice, category === kind && styles.selected]}
+                        onPress={() => { setCategory(kind); setError(''); }}
+                      >
+                        <Text style={styles.kind}>{articleLabels[kind]}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              )}
             </>
           )}
 
@@ -106,12 +170,12 @@ export const AddCategoryScreen: React.FC = () => {
                 <AppTextField placeholder="Введите название" value={name} onChangeText={setName} />
               </View>
               <View style={styles.inputGroup}>
-                <Text style={styles.label}>Сумма</Text>
-                <AppTextField placeholder="Введите сумму" keyboardType="numeric" value={amount} onChangeText={setAmount} />
+                <Text style={styles.label}>Начальная сумма</Text>
+                <MoneyInput placeholder="Введите сумму" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} />
               </View>
               <View style={styles.inputGroup}>
-                <Text style={styles.label}>Процент</Text>
-                <AppTextField placeholder="Введите процент дохода" keyboardType="numeric" value={percent} onChangeText={setPercent} />
+                <Text style={styles.label}>Ставка, %</Text>
+                <AppTextField placeholder="Введите процент дохода" keyboardType="decimal-pad" value={percent} onChangeText={setPercent} />
               </View>
             </>
           )}
@@ -123,32 +187,39 @@ export const AddCategoryScreen: React.FC = () => {
                 <AppTextField placeholder="Введите название" value={name} onChangeText={setName} />
               </View>
               <View style={styles.inputGroup}>
-                <Text style={styles.label}>Сумма</Text>
-                <AppTextField placeholder="Выберите сумму долга" keyboardType="numeric" value={amount} onChangeText={setAmount} />
+                <Text style={styles.label}>Начальный долг</Text>
+                <MoneyInput placeholder="Введите сумму долга" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} />
               </View>
               <View style={styles.inputGroup}>
-                <Text style={styles.label}>Процент</Text>
-                <AppTextField placeholder="Введите процент кредита" keyboardType="numeric" value={percent} onChangeText={setPercent} />
+                <Text style={styles.label}>Ставка, %</Text>
+                <AppTextField placeholder="Введите процент кредита" keyboardType="decimal-pad" value={percent} onChangeText={setPercent} />
               </View>
               <View style={styles.inputGroup}>
-                <Text style={styles.label}>Дата</Text>
-                <AppDateField 
-                  value={date} 
-                  placeholder="Выберите дату" 
-                  onPress={handleDatePress} 
+                <Text style={styles.label}>Дата получения</Text>
+                <AppDateField
+                  value={date}
+                  placeholder="Выберите дату"
+                  onPress={handleDatePress}
                 />
+                {date !== '' && (
+                  <Pressable onPress={() => setDate('')}>
+                    <Text style={styles.kind}>Очистить дату</Text>
+                  </Pressable>
+                )}
               </View>
             </>
           )}
 
+          {error !== '' && <Text style={styles.error}>{error}</Text>}
           {/* Кнопки */}
           <View style={styles.actions}>
-            <AppButton 
-              title="СОХРАНИТЬ" 
-              onPress={handleSave} 
+            <AppButton
+              title="СОХРАНИТЬ"
+              disabled={editing && !article}
+              onPress={handleSave}
               textStyle={{ fontSize: 36, fontWeight: '700', textTransform: 'uppercase' }}
             />
-            <Pressable 
+            <Pressable
               style={({ pressed }) => [styles.cancelButton, pressed && { opacity: 0.8 }]}
               onPress={handleCancel}
             >
@@ -160,10 +231,11 @@ export const AddCategoryScreen: React.FC = () => {
       </KeyboardAvoidingView>
 
       {/* Модальное окно календаря */}
-      <CalendarModal 
-        visible={isCalendarVisible} 
-        onClose={() => setIsCalendarVisible(false)} 
-        onSave={handleSaveDate} 
+      <CalendarModal
+        value={parseDate(date)}
+        visible={isCalendarVisible}
+        onClose={() => setIsCalendarVisible(false)}
+        onSave={handleSaveDate}
       />
 
     </SafeAreaView>
@@ -181,7 +253,12 @@ const styles = StyleSheet.create({
     paddingTop: 35,
     marginBottom: 20,
   },
-  screenTitle: { fontSize: 28, color: colors.text, fontWeight: '400' },
+  choices: { flexDirection: 'row', gap: 12 },
+  choice: { flex: 1, borderWidth: 2, borderColor: 'transparent' },
+  selected: { borderColor: colors.primary },
+  kind: { fontSize: 20, color: colors.primary, marginVertical: 8 },
+  error: { color: '#BD4E4E', fontSize: 16 },
+  screenTitle: { flexShrink: 1, fontSize: 28, color: colors.text, fontWeight: '400' },
   scrollContent: {
     paddingHorizontal: 24,
     paddingBottom: 40,
@@ -194,7 +271,7 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   inputGroup: {
-    marginBottom: 16, 
+    marginBottom: 16,
   },
   label: {
     fontSize: 32,

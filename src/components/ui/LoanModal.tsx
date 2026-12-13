@@ -1,5 +1,10 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, Modal, Pressable, TouchableWithoutFeedback, TextInput, Image } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { View, ScrollView, Text, StyleSheet, Modal, Pressable, TouchableWithoutFeedback, TextInput, Image } from 'react-native';
+import { toIsoDate, useOperations } from '../../context/OperationsContext';
+import { formatKopecks, parseAmountToKopeyks } from '../../utils/money';
+import { parseRate } from '../../utils/articles';
+import { MoneyInput } from './MoneyInput';
+import { parseDate, type NotificationSettings } from '../../utils/schedule';
 import { CalendarModal } from './CalendarModal';
 import { NotificationSettingsModal } from './NotificationSettingsModal';
 
@@ -12,42 +17,74 @@ const iconChevronRight = require('../../assets/icon-chevron-right.png');
 const iconChevronDown = require('../../assets/icon-chevron-down.png');
 
 interface LoanModalProps {
-  visible: boolean;
   onClose: () => void;
-  onSave: (data: any) => void;
+  articleId?: string;
+  initialDate: string;
+  initialIsFact: boolean;
+  planId: string;
 }
 
-const LOANS = ['Займ №1', 'Займ №2', 'Займ №3'];
 
-export const LoanModal: React.FC<LoanModalProps> = ({ visible, onClose, onSave }) => {
-  const [isFact, setIsFact] = useState(false);
+export const LoanModal: React.FC<LoanModalProps> = ({
+  onClose, articleId, initialDate, initialIsFact, planId,
+}) => {
+  const { articles, addOperation } = useOperations();
+  const options = articles.filter(article => article.type === 'credit');
+  const [selectedId, setSelectedId] = useState(articleId ?? '');
+  const selected = options.find(article => article.id === selectedId);
+  const [error, setError] = useState('');
+  const saving = useRef(false);
+  const [isFact, setIsFact] = useState(initialIsFact);
   const [loanType, setLoanType] = useState<'get' | 'pay'>('pay');
   
   const [amount, setAmount] = useState('');
   const [percent, setPercent] = useState('');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
+  const [startDate, setStartDate] = useState(initialDate);
+  const [endDate, setEndDate] = useState(initialDate);
   const [comment, setComment] = useState('');
   
-  const [selectedLoan, setSelectedLoan] = useState('Займ №1');
   const [isLoansOpen, setIsLoansOpen] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationSettings>();
   const [isNotificationVisible, setIsNotificationVisible] = useState(false);
 
   const [isStartCalendar, setIsStartCalendar] = useState(false);
   const [isEndCalendar, setIsEndCalendar] = useState(false);
 
   const handleSave = () => {
-    onSave({ isFact, loanType, amount, percent, startDate, endDate, comment, selectedLoan });
+    if (saving.current) return;
+    if (!selected) return setError('Выберите кредит');
+    const value = parseAmountToKopeyks(amount);
+    if (value === null || value <= 0) return setError('Введите сумму больше нуля с точностью до копеек');
+    const rate = parseRate(percent || selected.rate);
+    if (loanType === 'get' && rate === null) return setError('Проверьте процентную ставку');
+    if (loanType === 'get' && toIsoDate(endDate) < toIsoDate(startDate)) {
+      return setError('Дата погашения раньше даты получения');
+    }
+    saving.current = true;
+    const problem = addOperation({
+      articleId: selected.id, amount: formatKopecks(value), comment,
+      ...(isFact ? { isFact: true as const } : { isFact: false as const, planId }),
+      action: loanType, notifications,
+      date: toIsoDate(loanType === 'get' ? startDate : endDate),
+      repaymentDate: loanType === 'get' ? toIsoDate(endDate) : undefined,
+      rate: loanType === 'get' ? rate ?? selected.rate : undefined,
+    });
+    if (problem) {
+      saving.current = false;
+      setError(problem);
+      return;
+    }
     onClose();
   };
 
   return (
     <>
-      <Modal visible={visible} transparent={true} animationType="fade">
+      <Modal visible onRequestClose={onClose} transparent={true} animationType="fade">
         <TouchableWithoutFeedback onPress={onClose}>
           <View style={styles.overlay}>
             <TouchableWithoutFeedback>
               <View style={styles.container}>
+                <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
                 
                 <Text style={styles.title}>Добавить операцию</Text>
                 <View style={styles.divider} />
@@ -58,7 +95,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ visible, onClose, onSave }
                 <View style={styles.toggleContainer}>
                   <Pressable 
                     style={[styles.toggleButton, isFact && styles.toggleButtonActive]} 
-                    onPress={() => setIsFact(true)}
+                    disabled={!initialIsFact} onPress={() => setIsFact(true)}
                   >
                     <Text style={[styles.toggleText, isFact && styles.toggleTextActive]}>Фактическая</Text>
                   </Pressable>
@@ -104,21 +141,24 @@ export const LoanModal: React.FC<LoanModalProps> = ({ visible, onClose, onSave }
                 <Text style={styles.inputLabel}>Кредит / займ</Text>
                 <View style={styles.dropdownWrapper}>
                   <Pressable style={styles.inputPressable} onPress={() => setIsLoansOpen(!isLoansOpen)}>
-                    <Text style={styles.inputText}>{selectedLoan}</Text>
+                    <Text style={styles.inputText}>{selected?.name ?? 'Выберите кредит'}</Text>
                     <Image source={iconChevronDown} style={styles.iconSmall} />
                   </Pressable>
                   {isLoansOpen && (
                     <View style={styles.dropdownList}>
-                      {LOANS.map((loan) => (
+                      {!options.length && <Text style={styles.dropdownText}>Сначала добавьте кредит</Text>}
+                    {options.map((loan) => (
                         <Pressable 
-                          key={loan} 
+                          key={loan.id}
                           style={styles.dropdownItem} 
                           onPress={() => {
-                            setSelectedLoan(loan);
+                            setSelectedId(loan.id);
+                            setError('');
+                            setPercent(loan.rate);
                             setIsLoansOpen(false);
                           }}
                         >
-                          <Text style={styles.dropdownText}>{loan}</Text>
+                          <Text style={styles.dropdownText}>{loan.name}</Text>
                         </Pressable>
                       ))}
                     </View>
@@ -129,10 +169,10 @@ export const LoanModal: React.FC<LoanModalProps> = ({ visible, onClose, onSave }
                 {loanType === 'get' && (
                   <>
                     <Text style={styles.inputLabel}>Сумма, ₽</Text>
-                    <TextInput style={styles.input} value={amount} onChangeText={setAmount} placeholder="20 000,00" placeholderTextColor="rgba(0,0,0,0.4)" keyboardType="numeric" />
+                    <MoneyInput style={styles.input} value={amount} onChangeText={setAmount} placeholder="20 000,00" placeholderTextColor="rgba(0,0,0,0.4)" />
 
                     <Text style={styles.inputLabel}>Процентная ставка, %</Text>
-                    <TextInput style={styles.input} value={percent} onChangeText={setPercent} placeholder="12" placeholderTextColor="rgba(0,0,0,0.4)" keyboardType="numeric" />
+                    <TextInput style={styles.input} value={percent} onChangeText={setPercent} placeholder={selected?.rate ?? "12"} placeholderTextColor="rgba(0,0,0,0.4)" keyboardType="numeric" />
 
                     <View style={styles.datesRow}>
                       <View style={{ flex: 1 }}>
@@ -157,7 +197,7 @@ export const LoanModal: React.FC<LoanModalProps> = ({ visible, onClose, onSave }
                 {loanType === 'pay' && (
                   <>
                     <Text style={styles.inputLabel}>Сумма погашения, ₽</Text>
-                    <TextInput style={styles.input} value={amount} onChangeText={setAmount} placeholder="5 000,00" placeholderTextColor="rgba(0,0,0,0.4)" keyboardType="numeric" />
+                    <MoneyInput style={styles.input} value={amount} onChangeText={setAmount} placeholder="5 000,00" placeholderTextColor="rgba(0,0,0,0.4)" />
 
                     <Text style={styles.inputLabel}>Дата погашения</Text>
                     <Pressable style={styles.inputPressable} onPress={() => setIsEndCalendar(true)}>
@@ -167,8 +207,8 @@ export const LoanModal: React.FC<LoanModalProps> = ({ visible, onClose, onSave }
 
                     {/* ИНФОРМАЦИОННАЯ ПЛАШКА (СЛЕВА СЕРЫЙ ТЕКСТ, СПРАВА ЗЕЛЕНАЯ СУММА) */}
                     <View style={styles.remainingDebtContainer}>
-                      <Text style={styles.remainingDebtLabel}>Остаток долга после оплаты</Text>
-                      <Text style={styles.remainingDebtAmount}>15 000 ₽</Text>
+                      <Text style={styles.remainingDebtLabel}>Начальный долг</Text>
+                      <Text style={styles.remainingDebtAmount}>{selected ? formatKopecks(selected.initialKopecks).replace('.', ',') + ' ₽' : '—'}</Text>
                     </View>
                   </>
                 )}
@@ -177,13 +217,14 @@ export const LoanModal: React.FC<LoanModalProps> = ({ visible, onClose, onSave }
                 <Pressable style={styles.notificationBox} onPress={() => setIsNotificationVisible(true)}>
                   <Text style={styles.notificationText}>Настроить уведомления</Text>
                   <View style={styles.notificationRight}>
-                    <Text style={styles.statusText}>ВКЛ</Text>
+                    <Text style={styles.statusText}>{notifications?.enabled ? 'ВКЛ' : 'ВЫКЛ'}</Text>
                     <Image source={iconChevronRight} style={styles.iconSmall} />
                   </View>
                 </Pressable>
 
                 <TextInput style={styles.input} value={comment} onChangeText={setComment} placeholder="Введите комментарий" placeholderTextColor="rgba(0,0,0,0.4)" />
 
+                {error !== '' && <Text style={{ color: '#BD4E4E' }}>{error}</Text>}
                 <View style={styles.actions}>
                   <Pressable style={styles.cancelButton} onPress={onClose}>
                     <Text style={styles.cancelButtonText}>Отмена</Text>
@@ -193,27 +234,26 @@ export const LoanModal: React.FC<LoanModalProps> = ({ visible, onClose, onSave }
                   </Pressable>
                 </View>
 
+                </ScrollView>
               </View>
             </TouchableWithoutFeedback>
           </View>
         </TouchableWithoutFeedback>
-      </Modal>
-
-      <CalendarModal visible={isStartCalendar} onClose={() => setIsStartCalendar(false)} onSave={(d) => setStartDate(`${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`)} />
-      <CalendarModal visible={isEndCalendar} onClose={() => setIsEndCalendar(false)} onSave={(d) => setEndDate(`${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`)} />
+        <CalendarModal visible={isStartCalendar} value={parseDate(startDate)}
+          onClose={() => setIsStartCalendar(false)} onSave={d => setStartDate(`${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`)} />
+        <CalendarModal visible={isEndCalendar} value={parseDate(endDate)} minimumDate={loanType === 'get' ? parseDate(startDate) : undefined}
+          onClose={() => setIsEndCalendar(false)} onSave={d => setEndDate(`${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`)} />
       
-      <NotificationSettingsModal 
-        visible={isNotificationVisible}
-        onClose={() => setIsNotificationVisible(false)}
-        onSave={() => setIsNotificationVisible(false)}
-      />
+        <NotificationSettingsModal visible={isNotificationVisible} value={notifications}
+          onClose={() => setIsNotificationVisible(false)} onSave={setNotifications} />
+      </Modal>
     </>
   );
 };
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.4)', justifyContent: 'center', alignItems: 'center' },
-  container: { width: 320, backgroundColor: '#FFFFFF', borderRadius: 20, padding: 20, borderWidth: 1, borderColor: '#D9D9D9' },
+  container: { width: 320, maxWidth: '94%', maxHeight: '90%', backgroundColor: '#FFFFFF', borderRadius: 20, padding: 20, borderWidth: 1, borderColor: '#D9D9D9' },
   title: { fontSize: 18, fontWeight: '600', color: '#000000', marginBottom: 12 },
   divider: { height: 1, backgroundColor: 'rgba(0, 0, 0, 0.15)', marginBottom: 16 },
   inputLabel: { fontSize: 14, fontWeight: '500', color: '#000000', marginBottom: 8 },
@@ -237,7 +277,7 @@ const styles = StyleSheet.create({
   iconSmall: { width: 16, height: 16 },
   
   dropdownWrapper: { position: 'relative', marginBottom: 16, zIndex: 10 },
-  dropdownList: { position: 'absolute', top: 42, left: 0, right: 0, backgroundColor: '#E5F0ED', borderRadius: 8, borderWidth: 1, borderColor: '#116F63', zIndex: 20 },
+  dropdownList: { backgroundColor: '#E5F0ED', borderRadius: 8, borderWidth: 1, borderColor: '#116F63', zIndex: 20 },
   dropdownItem: { paddingVertical: 12, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(0,0,0,0.05)' },
   dropdownText: { fontSize: 13, fontWeight: '500', color: '#000000' },
 

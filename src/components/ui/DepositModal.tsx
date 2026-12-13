@@ -1,5 +1,10 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, Modal, Pressable, TouchableWithoutFeedback, TextInput, Image } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { View, ScrollView, Text, StyleSheet, Modal, Pressable, TouchableWithoutFeedback, TextInput, Image } from 'react-native';
+import { toIsoDate, useOperations } from '../../context/OperationsContext';
+import { formatKopecks, parseAmountToKopeyks } from '../../utils/money';
+import { MoneyInput } from './MoneyInput';
+import { parseDate, recurrenceLabel, type RecurrenceRule } from '../../utils/schedule';
+import { RecurrenceModal } from './RecurrenceModal';
 import { CalendarModal } from './CalendarModal';
 
 const iconCalendar = require('../../assets/icon-calendar-green.png');
@@ -7,24 +12,31 @@ const iconBank = require('../../assets/icon-bank.png');
 const iconChevronDown = require('../../assets/icon-chevron-down.png');
 
 interface DepositModalProps {
-  visible: boolean;
   onClose: () => void;
-  onSave: (data: any) => void;
+  articleId?: string;
+  initialDate: string;
+  initialIsFact: boolean;
+  planId: string;
 }
 
-const DEPOSITS = ['Депозит 1', 'Депозит 2', 'Депозит 3'];
-const REGULARITY_OPTIONS = ['Разовая', 'Каждый месяц', 'Каждую неделю', 'Каждый день', 'Настраиваемый'];
 
-export const DepositModal: React.FC<DepositModalProps> = ({ visible, onClose, onSave }) => {
-  const [isFact, setIsFact] = useState(true);
+export const DepositModal: React.FC<DepositModalProps> = ({
+  onClose, articleId, initialDate, initialIsFact, planId,
+}) => {
+  const { articles, addOperation, getPlan } = useOperations();
+  const options = articles.filter(article => article.type === 'deposit');
+  const [selectedId, setSelectedId] = useState(articleId ?? '');
+  const selected = options.find(article => article.id === selectedId);
+  const [error, setError] = useState('');
+  const saving = useRef(false);
+  const [isFact, setIsFact] = useState(initialIsFact);
   const [actionType, setActionType] = useState<'deposit' | 'withdraw'>('deposit');
   
-  const [selectedDeposit, setSelectedDeposit] = useState('Мой депозит');
   const [isDepositsOpen, setIsDepositsOpen] = useState(false);
   
-  const [date, setDate] = useState('');
-  const [planDate, setPlanDate] = useState('');
-  const [regularity, setRegularity] = useState('Разовые');
+  const [date, setDate] = useState(initialDate);
+  const [planDate, setPlanDate] = useState(initialDate);
+  const [recurrence, setRecurrence] = useState<RecurrenceRule>({ frequency: 'none', custom: false, interval: 1 });
   const [isRegularityOpen, setIsRegularityOpen] = useState(false);
   
   const [amount, setAmount] = useState('');
@@ -34,17 +46,34 @@ export const DepositModal: React.FC<DepositModalProps> = ({ visible, onClose, on
   const [isPlanCalendarVisible, setIsPlanCalendarVisible] = useState(false);
 
   const handleSave = () => {
-    onSave({ isFact, actionType, selectedDeposit, date, planDate, regularity, amount, comment });
+    if (saving.current) return;
+    if (!selected) return setError('Выберите депозит');
+    const value = parseAmountToKopeyks(amount);
+    if (value === null || value <= 0) return setError('Введите сумму больше нуля с точностью до копеек');
+    saving.current = true;
+    const problem = addOperation({
+      articleId: selected.id, amount: formatKopecks(value), comment,
+      ...(isFact ? { isFact: true as const } : { isFact: false as const, planId }),
+      action: actionType,
+      date: toIsoDate(isFact ? date : planDate),
+      ...(!isFact && { regularity: recurrenceLabel(recurrence), recurrence }),
+    });
+    if (problem) {
+      saving.current = false;
+      setError(problem);
+      return;
+    }
     onClose();
   };
 
   return (
     <>
-      <Modal visible={visible} transparent={true} animationType="fade">
+      <Modal visible onRequestClose={onClose} transparent={true} animationType="fade">
         <TouchableWithoutFeedback onPress={onClose}>
           <View style={styles.overlay}>
             <TouchableWithoutFeedback>
               <View style={styles.container}>
+                <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
                 
                 <Text style={styles.title}>Добавить операцию</Text>
                 <View style={styles.divider} />
@@ -55,14 +84,14 @@ export const DepositModal: React.FC<DepositModalProps> = ({ visible, onClose, on
                     <Text style={styles.infoLabel}>Статья</Text>
                   </View>
                   <View style={styles.infoColumnRight}>
-                    <Text style={styles.infoValue}>Основной</Text>
+                    <Text style={styles.infoValue}>{getPlan(planId)?.name}</Text>
                     <Text style={styles.infoValue}>Депозиты</Text>
                   </View>
                 </View>
 
                 <Text style={styles.inputLabel}>Тип операции</Text>
                 <View style={styles.toggleContainer}>
-                  <Pressable style={[styles.toggleButton, isFact && styles.toggleButtonActive]} onPress={() => setIsFact(true)}>
+                  <Pressable style={[styles.toggleButton, isFact && styles.toggleButtonActive]} disabled={!initialIsFact} onPress={() => setIsFact(true)}>
                     <Text style={[styles.toggleText, isFact && styles.toggleTextActive]}>Фактическая</Text>
                   </Pressable>
                   <Pressable style={[styles.toggleButton, !isFact && styles.toggleButtonActive]} onPress={() => setIsFact(false)}>
@@ -91,22 +120,24 @@ export const DepositModal: React.FC<DepositModalProps> = ({ visible, onClose, on
                   <Pressable style={styles.inputPressable} onPress={() => setIsDepositsOpen(!isDepositsOpen)}>
                     <View style={styles.dropdownRow}>
                       <Image source={iconBank} style={styles.iconSmall} />
-                      <Text style={styles.inputText}>{selectedDeposit}</Text>
+                      <Text style={styles.inputText}>{selected?.name ?? 'Выберите депозит'}</Text>
                     </View>
                     <Image source={iconChevronDown} style={styles.iconSmall} />
                   </Pressable>
                   {isDepositsOpen && (
                     <View style={styles.dropdownList}>
-                      {DEPOSITS.map((dep) => (
+                      {!options.length && <Text style={styles.dropdownText}>Сначала добавьте депозит</Text>}
+                    {options.map((dep) => (
                         <Pressable 
-                          key={dep} 
+                          key={dep.id}
                           style={styles.dropdownItem} 
                           onPress={() => {
-                            setSelectedDeposit(dep);
+                            setSelectedId(dep.id);
+                            setError('');
                             setIsDepositsOpen(false);
                           }}
                         >
-                          <Text style={styles.dropdownText}>{dep}</Text>
+                          <Text style={styles.dropdownText}>{dep.name}</Text>
                         </Pressable>
                       ))}
                     </View>
@@ -140,46 +171,31 @@ export const DepositModal: React.FC<DepositModalProps> = ({ visible, onClose, on
                       <View style={{ flex: 1 }}>
                         <Text style={styles.inputLabel}>Регулярность</Text>
                         <Pressable style={styles.inputPressable} onPress={() => setIsRegularityOpen(!isRegularityOpen)}>
-                          <Text style={styles.inputText}>{regularity}</Text>
+                          <Text style={[styles.inputText, { flexShrink: 1 }]} numberOfLines={1}>{recurrenceLabel(recurrence)}</Text>
                           <Image source={iconChevronDown} style={styles.iconSmall} />
                         </Pressable>
                       </View>
                     </View>
 
-                    {isRegularityOpen && (
-                      <View style={styles.dropdownListInline}>
-                        {REGULARITY_OPTIONS.map((opt) => (
-                          <Pressable 
-                            key={opt} 
-                            style={styles.dropdownItem} 
-                            onPress={() => {
-                              setRegularity(opt);
-                              setIsRegularityOpen(false);
-                            }}
-                          >
-                            <Text style={styles.dropdownText}>{opt}</Text>
-                          </Pressable>
-                        ))}
-                      </View>
-                    )}
+
                   </>
                 )}
 
                 <Text style={styles.inputLabel}>
                   Сумма {actionType === 'deposit' ? 'пополнения' : 'списания'}, ₽
                 </Text>
-                <TextInput 
+                <MoneyInput
                   style={styles.input} 
                   value={amount} 
                   onChangeText={setAmount} 
                   placeholder="5 000,00" 
-                  placeholderTextColor="rgba(0,0,0,0.4)" 
-                  keyboardType="numeric" 
+                  placeholderTextColor="rgba(0,0,0,0.4)"
                 />
 
                 <Text style={styles.inputLabel}>Комментарий</Text>
                 <TextInput style={styles.input} value={comment} onChangeText={setComment} placeholder="Введите комментарий" placeholderTextColor="rgba(0,0,0,0.4)" />
 
+                {error !== '' && <Text style={{ color: '#BD4E4E' }}>{error}</Text>}
                 <View style={styles.actions}>
                   <Pressable style={styles.cancelButton} onPress={onClose}>
                     <Text style={styles.cancelButtonText}>Отмена</Text>
@@ -189,21 +205,25 @@ export const DepositModal: React.FC<DepositModalProps> = ({ visible, onClose, on
                   </Pressable>
                 </View>
 
+                </ScrollView>
               </View>
             </TouchableWithoutFeedback>
           </View>
         </TouchableWithoutFeedback>
+        <CalendarModal visible={isDateCalendarVisible} value={parseDate(date)}
+          onClose={() => setIsDateCalendarVisible(false)} onSave={d => setDate(`${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`)} />
+        <RecurrenceModal visible={isRegularityOpen} value={recurrence} startDate={parseDate(planDate)}
+          onSave={setRecurrence} onClose={() => setIsRegularityOpen(false)} />
+        <CalendarModal visible={isPlanCalendarVisible} value={parseDate(planDate)}
+          onClose={() => setIsPlanCalendarVisible(false)} onSave={d => setPlanDate(`${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`)} />
       </Modal>
-
-      <CalendarModal visible={isDateCalendarVisible} onClose={() => setIsDateCalendarVisible(false)} onSave={(d) => setDate(`${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`)} />
-      <CalendarModal visible={isPlanCalendarVisible} onClose={() => setIsPlanCalendarVisible(false)} onSave={(d) => setPlanDate(`${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`)} />
     </>
   );
 };
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.4)', justifyContent: 'center', alignItems: 'center' },
-  container: { width: 320, backgroundColor: '#FFFFFF', borderRadius: 20, padding: 20, borderWidth: 1, borderColor: '#D9D9D9' },
+  container: { width: 320, maxWidth: '94%', maxHeight: '90%', backgroundColor: '#FFFFFF', borderRadius: 20, padding: 20, borderWidth: 1, borderColor: '#D9D9D9' },
   title: { fontSize: 18, fontWeight: '600', color: '#000000', marginBottom: 12 },
   divider: { height: 1, backgroundColor: 'rgba(0, 0, 0, 0.15)', marginBottom: 16 },
   
@@ -238,10 +258,6 @@ dropdownWrapper: {
   iconSmall: { width: 16, height: 16 },
   
    dropdownList: { 
-    position: 'absolute', 
-    top: 42, 
-    left: 0, 
-    right: 0, 
     backgroundColor: '#E5F0ED', 
     borderRadius: 8, 
     borderWidth: 1, 
@@ -249,7 +265,6 @@ dropdownWrapper: {
     zIndex: 101, // <--- ЕЩЕ ВЫШЕ
     elevation: 10, // <--- ДЛЯ ANDROID
   },
-  dropdownListInline: { backgroundColor: '#E5F0ED', borderRadius: 8, borderWidth: 1, borderColor: '#116F63', marginBottom: 16 },
   dropdownItem: { paddingVertical: 12, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(0,0,0,0.05)' },
   dropdownText: { fontSize: 13, fontWeight: '500', color: '#000000' },
 
