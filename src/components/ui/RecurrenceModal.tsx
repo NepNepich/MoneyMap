@@ -94,6 +94,9 @@ function Recurrence({ value, startDate, onClose, onSave }: RecurrenceModalProps)
         <Text style={styles.inputText}>{modeLabel(mode)}</Text>
         <Image source={iconChevronDown} style={styles.icon} />
       </Pressable>
+      {(mode === 'monthly' || mode === 'yearly' || (mode === 'custom' && (unit === 'monthly' || unit === 'yearly'))) && (
+        <Text style={styles.inputLabel}>Если выбранной даты нет в месяце, повторение пропускается.</Text>
+      )}
       {mode === 'custom' && (
         <>
           <Text style={styles.inputLabel}>Дата начала</Text>

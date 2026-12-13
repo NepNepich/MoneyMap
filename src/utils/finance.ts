@@ -1,3 +1,4 @@
+import { occurrenceDates, occurrenceId, repeats, scheduleError } from './occurrences';
 import type { Account } from '../context/AccountsContext';
 import type { Article, ArticleData } from './articles';
 import type { NotificationSettings, RecurrenceRule } from './schedule';
@@ -11,7 +12,8 @@ interface OperationFields {
   amount: string;
   date: string;
   comment: string;
-
+  recurrence?: RecurrenceRule;
+  notifications?: NotificationSettings;
 }
 
 export interface FinancialPlan {
@@ -27,8 +29,6 @@ export type PlannedOperation = OperationFields & {
   type: ActualType;
   accountId?: never;
   action?: never;
-  recurrence?: RecurrenceRule;
-  notifications?: NotificationSettings;
 };
 
 export type ActualOperation = OperationFields & {
@@ -49,18 +49,18 @@ type SpecialOperation = OperationFields & (
   rate?: string;
   repaymentDate?: string;
   regularity?: string;
-  recurrence?: RecurrenceRule;
-  notifications?: NotificationSettings;
 };
 
 export type NewOperation = ActualOperation | PlannedOperation | SpecialOperation;
-export type Operation = NewOperation & { id: string };
+export type Operation = NewOperation & { id: string; occurrenceId?: string };
+export type Schedule = ActualOperation & { id: string; confirmed: string[]; originId?: string };
 
 interface Snapshot {
   plans: FinancialPlan[];
   activePlanId: string;
   accounts: Account[];
   operations: Operation[];
+  schedules: Schedule[];
   articles: Article[];
 }
 
@@ -83,7 +83,7 @@ const wrongMode = 'Операция не относится к выбранно�
 // Один снимок на экземпляр провайдера. Проверяем всю запись до публикации изменений.
 export function createFinance(initialArticles: Article[]) {
   let state: Snapshot = {
-    accounts: [], operations: [], articles: initialArticles,
+    accounts: [], operations: [], schedules: [], articles: initialArticles,
     plans: [{ id: mainPlanId, name: 'Основной план' }], activePlanId: mainPlanId,
   };
   const listeners = new Set<() => void>();
@@ -155,14 +155,14 @@ export function createFinance(initialArticles: Article[]) {
 
   function deleteArticle(id: string) {
     if (!state.articles.some(item => item.id === id)) return 'Статья не найдена';
-    if (state.operations.some(op => op.articleId === id)) {
+    if (state.operations.some(op => op.articleId === id) || state.schedules.some(op => op.articleId === id)) {
       return 'Невозможно удалить статью, поскольку с ней связаны финансовые операции.';
     }
     return commit({ articles: state.articles.filter(item => item.id !== id) });
   }
 
   // Снимаем старое движение и применяем новое до единственной публикации состояния.
-  function changeOperation(previous: Operation | null, next: Operation | null) {
+  function changeOperation(previous: Operation | null, next: Operation | null, schedules = state.schedules) {
     const operation = next ?? previous;
     if (!operation) return 'Операция не найдена';
     if (next) {
@@ -181,6 +181,10 @@ export function createFinance(initialArticles: Article[]) {
       if (operation.accountId !== undefined) return wrongMode;
     } else if (operation.isFact !== true || operation.planId !== undefined) return wrongMode;
 
+    if (next?.type) {
+      const problem = scheduleError(next.date, next.recurrence, next.notifications);
+      if (problem) return problem;
+    }
     let accounts = state.accounts;
     if (article.type === 'income' || article.type === 'expense') {
       if (operation.type !== article.type || operation.action !== undefined) {
@@ -189,6 +193,19 @@ export function createFinance(initialArticles: Article[]) {
       if (operation.isFact) {
         const account = accounts.find(item => item.id === operation.accountId);
         if (!account) return 'Счет не найден. Выберите другой счет';
+        if (next?.type && next.isFact && repeats(next.recurrence)) {
+          if (previous && (previous.occurrenceId || state.schedules.some(item => item.originId === previous.id))) {
+            return 'У этой операции уже есть расписание. Измените серию через таблицу.';
+          }
+          // Включение повторения на уже проведенной записи оставляет саму запись без изменений.
+          const series: Schedule = {
+            ...next, id: `series-${nextId++}`, amount: formatKopecks(after),
+            originId: previous?.id, confirmed: previous ? [previous.date] : [],
+          };
+          const operations = previous ? state.operations.map(item => item.id === previous.id
+            ? { ...item, notifications: undefined } : item) : state.operations;
+          return commit({ schedules: [...schedules, series], operations });
+        }
         const oldMovement = previous?.type === 'expense' ? -before : before;
         const newMovement = next?.type === 'expense' ? -after : after;
         accounts = accounts.map(item => {
@@ -215,7 +232,7 @@ export function createFinance(initialArticles: Article[]) {
     } else {
       operations = operations.filter(item => item.id !== operation.id);
     }
-    return commit({ accounts, operations });
+    return commit({ accounts, operations, schedules });
   }
 
   function addOperation(input: NewOperation) {
@@ -239,16 +256,57 @@ export function createFinance(initialArticles: Article[]) {
       articleId: changes.articleId ?? previous.articleId,
       date: changes.date ?? previous.date,
     };
+    const recurrence = changes.recurrence ?? previous.recurrence;
+    const stopped = repeats(previous.recurrence) && !repeats(recurrence);
+    const notifications = stopped ? undefined : changes.notifications ?? previous.notifications;
     return changeOperation(previous, previous.isFact
-      ? { ...previous, ...fields, accountId: changes.accountId ?? previous.accountId }
-      : { ...previous, ...fields, recurrence: changes.recurrence ?? previous.recurrence,
-          notifications: changes.notifications ?? previous.notifications });
+      ? { ...previous, ...fields, recurrence, notifications, accountId: changes.accountId ?? previous.accountId }
+      : { ...previous, ...fields, recurrence, notifications });
+  }
 
+  function updateSchedule(id: string, input: ActualOperation) {
+    const current = state.schedules.find(item => item.id === id);
+    if (!current) return 'Расписание не найдено';
+    if (!input.isFact || input.planId !== undefined) return wrongMode;
+    if (!repeats(input.recurrence)) return deleteSchedule(id);
+    const problem = scheduleError(input.date, input.recurrence, input.notifications);
+    if (problem) return problem;
+    const amount = parseAmountToKopeyks(input.amount);
+    if (!amount || amount < 0) return 'Введите положительную сумму';
+    if (!state.accounts.some(account => account.id === input.accountId)) return 'Счет не найден';
+    if (!state.articles.some(a => a.id === input.articleId && a.type === input.type)) return 'Проверьте статью';
+    const updated = { ...input, id, amount: formatKopecks(amount), confirmed: current.confirmed, originId: current.originId };
+    return commit({ schedules: state.schedules.map(item => item.id === id ? updated : item) });
+  }
+
+  function deleteSchedule(id: string) {
+    if (!state.schedules.some(item => item.id === id)) return 'Расписание не найдено';
+    return commit({ schedules: state.schedules.filter(item => item.id !== id) });
+  }
+
+  function confirmOccurrence(id: string, date: string) {
+    const series = state.schedules.find(item => item.id === id);
+    if (!series || !occurrenceDates(series.date, series.recurrence, date, date).length) {
+      return 'Событие больше не входит в расписание';
+    }
+    const key = occurrenceId(id, date);
+    if (series.confirmed.includes(date) || state.operations.some(op => op.occurrenceId === key)) {
+      return 'Событие уже проведено';
+    }
+    const { type, accountId, articleId, amount, comment } = series;
+    const posted: Operation = { type, accountId, articleId, amount, comment, date, isFact: true,
+      id: `operation-${nextId++}`, occurrenceId: key };
+    const schedules = state.schedules.map(item => item.id === id
+      ? { ...item, confirmed: [...item.confirmed, date] } : item);
+    return changeOperation(null, posted, schedules);
   }
 
   function deleteOperation(id: string, planId?: string) {
     const previous = state.operations.find(item => item.id === id);
     if (previous && previous.planId !== planId) return wrongMode;
+    if (state.schedules.some(item => item.originId === id)) {
+      return 'Сначала отключите повторение в расписании статьи.';
+    }
     return changeOperation(previous ?? null, null);
   }
 
@@ -258,6 +316,7 @@ export function createFinance(initialArticles: Article[]) {
       listeners.add(notify);
       return () => { listeners.delete(notify); };
     },
+    updateSchedule, deleteSchedule, confirmOccurrence,
     getPlan, selectPlan, savePlan, deletePlan,
     saveAccount, saveArticle, deleteArticle, addOperation, updateOperation, deleteOperation,
   };

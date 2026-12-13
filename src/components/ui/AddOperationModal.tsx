@@ -17,12 +17,15 @@ import { useOperations } from '../../context/OperationsContext';
 import { useAccounts, formatAccountBalance } from '../../context/AccountsContext';
 import type { PlannedOperation, ActualOperation, ActualType } from '../../utils/finance';
 import { articleLabels, type Article } from '../../utils/articles';
+import { repeats } from '../../utils/occurrences';
+import { notificationAvailable } from '../../utils/localNotifications';
+import { ConfirmModal } from './ConfirmModal';
 import { CalendarModal } from './CalendarModal';
 import { MoneyInput } from './MoneyInput';
 import { RecurrenceModal } from './RecurrenceModal';
 import { NotificationSettingsModal } from './NotificationSettingsModal';
 import { SelectModal } from './SelectModal';
-import { displayDate, localDateKey, parseDate, recurrenceLabel, type RecurrenceRule, type NotificationSettings } from '../../utils/schedule';
+import { displayTime, displayDate, localDateKey, parseDate, recurrenceLabel, type RecurrenceRule, type NotificationSettings } from '../../utils/schedule';
 import {
   parseAmountToKopeyks,
   formatKopecks,
@@ -37,6 +40,8 @@ interface AddOperationModalProps {
   onClose: () => void;
   article?: Article;
   editing?: (ActualOperation | PlannedOperation) & { id: string };
+  scheduleEdit?: boolean;
+  posted?: boolean;
   initialType?: ActualType;
   initialIsFact?: boolean;
   lockMode?: boolean;
@@ -50,6 +55,8 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
   onClose,
   article,
   editing,
+  scheduleEdit,
+  posted,
   initialType,
   initialDate,
   initialIsFact = true,
@@ -59,7 +66,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
   const pathname = usePathname();
   const [origin] = useState(pathname);
   const { accounts } = useAccounts();
-  const { articles, addOperation, updateOperation, plans, activePlanId, getPlan } = useOperations();
+  const { articles, addOperation, updateOperation, updateSchedule, plans, activePlanId, getPlan } = useOperations();
   const [planId, setPlanId] = useState(editing?.planId ?? activePlanId);
   const [isPlanOpen, setIsPlanOpen] = useState(false);
   const plan = getPlan(planId);
@@ -76,9 +83,9 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
 
   const [isCalendarVisible, setIsCalendarVisible] = useState(false);
 
-  const [recurrence, setRecurrence] = useState<RecurrenceRule>((editing && !editing.isFact && editing.recurrence) || { frequency: 'none', custom: false, interval: 1 });
+  const [recurrence, setRecurrence] = useState<RecurrenceRule>(editing?.recurrence ?? { frequency: 'none', custom: false, interval: 1 });
   const [isRegularityOpen, setIsRegularityOpen] = useState(false);
-  const [notifications, setNotifications] = useState<NotificationSettings | undefined>(editing && !editing.isFact ? editing.notifications : undefined);
+  const [notifications, setNotifications] = useState<NotificationSettings | undefined>(editing?.notifications);
   const [isNotificationVisible, setIsNotificationVisible] = useState(false);
 
   const [selectedId, setSelectedId] = useState(editing?.articleId ?? article?.id ?? '');
@@ -89,7 +96,10 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
   const [isArticleOpen, setIsArticleOpen] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSave = () => {
+  const [confirmStop, setConfirmStop] = useState(false);
+  const stopping = repeats(editing?.recurrence) && !repeats(recurrence);
+  const handleSave = (confirmed = false) => {
+    if (stopping && !confirmed) return setConfirmStop(true);
     if (saving.current) return;
     if (!isFact && !plan) return setError('Выберите существующий финансовый план');
     if (isFact && !selectedAccount) return setError(accountId ? 'Счет не найден. Выберите другой счет' : 'Выберите счет');
@@ -107,11 +117,12 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
     setBusy(true);
     let problem: string | null;
     try {
-      const fields = { type, articleId: selectedId, amount: formatKopecks(kopecks), date: localDateKey(day), comment };
+      const fields = { type, recurrence, notifications, articleId: selectedId, amount: formatKopecks(kopecks), date: localDateKey(day), comment };
       const data: ActualOperation | PlannedOperation = isFact
         ? { ...fields, isFact: true, accountId }
-        : { ...fields, isFact: false, planId, recurrence, notifications };
-      problem = editing ? updateOperation(editing.id, data) : addOperation(data);
+        : { ...fields, isFact: false, planId };
+      if (scheduleEdit && editing && data.isFact) problem = updateSchedule(editing.id, data);
+      else problem = editing ? updateOperation(editing.id, data) : addOperation(data);
     } catch {
       problem = 'Не удалось сохранить операцию. Попробуйте еще раз';
     }
@@ -150,7 +161,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                   {/* ЗАГОЛОВОК */}
                   <View style={styles.headerWithLine}>
                     <Text style={styles.title}>
-                      {editing ? 'Редактировать операцию' : 'Добавить операцию'}
+                      {scheduleEdit ? 'Изменить расписание' : editing ? 'Редактировать операцию' : 'Добавить операцию'}
                     </Text>
                   </View>
 
@@ -288,12 +299,8 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                     placeholderTextColor="rgba(118, 112, 112, 0.5)"
                   />
 
-                  {/* НАСТРОЙКИ ПЛАНОВОЙ ОПЕРАЦИИ */}
-                  {!isFact && (
+                  {!posted && (
                     <>
-                      <Text style={styles.inputLabel}>
-                        В таблице учитывается одна операция. Автоповтор и системные уведомления пока недоступны.
-                      </Text>
                       <Text style={styles.inputLabel}>
                         Регулярность
                       </Text>
@@ -304,8 +311,8 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                           setIsRegularityOpen(!isRegularityOpen)
                         }
                       >
-                        <Text style={styles.inputText}>
-                          {recurrenceLabel(recurrence)}
+                        <Text style={[styles.inputText, { flexShrink: 1 }]} numberOfLines={1}>
+                          {recurrenceLabel(recurrence, date)}
                         </Text>
 
                         <Image
@@ -315,6 +322,14 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                         />
                       </Pressable>
 
+                      {isFact && repeats(recurrence) && (
+                        <Text style={styles.inputLabel}>
+                          {editing && !scheduleEdit ? 'Сохраненная операция останется без изменений. ' : ''}
+                          Суммы учитываются только после подтверждения в ячейке таблицы.
+                        </Text>
+                      )}
+                    </>
+                  )}
                       <Text style={styles.inputLabel}>
                         Уведомления
                       </Text>
@@ -326,7 +341,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
 
                         <View style={styles.notificationRight}>
                           <Text style={styles.statusText}>
-                            {notifications?.enabled ? 'ВКЛ' : 'ВЫКЛ'}
+                            {notifications?.enabled ? displayTime(notifications.time) : 'ВЫКЛ'}
                           </Text>
 
                           <Image
@@ -336,9 +351,10 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                           />
                         </View>
                       </Pressable>
-                    </>
-                  )}
 
+                  {notifications?.enabled && !notificationAvailable && (
+                    <Text style={styles.errorText}>Системные напоминания недоступны в этой сборке.</Text>
+                  )}
                   {/* СУММА */}
                   <Text style={styles.inputLabel}>
                     Сумма, ₽
@@ -373,7 +389,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                     <Pressable
                       disabled={busy}
                       style={[styles.saveButton, (busy) && { opacity: 0.5 }]}
-                      onPress={handleSave}
+                      onPress={() => handleSave()}
                     >
                       <Text style={styles.saveButtonText}>
                         Сохранить
@@ -387,7 +403,12 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
         </TouchableWithoutFeedback>
         <CalendarModal visible={isCalendarVisible} value={parseDate(date)}
           onClose={() => setIsCalendarVisible(false)}
-          onSave={d => { setDate(displayDate(localDateKey(d))); setError(''); }} />
+          onSave={d => {
+            const key = localDateKey(d);
+            setDate(displayDate(key));
+            if (recurrence.custom) setRecurrence({ ...recurrence, startDate: key });
+            setError('');
+          }} />
         <SelectModal visible={isPlanOpen} title="Выберите план" items={plans}
           selectedKey={planId} getKey={item => item.id} getLabel={item => item.name}
           onSelect={item => { setPlanId(item.id); setError(''); }} onClose={() => setIsPlanOpen(false)} />
@@ -403,7 +424,15 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
           create={{ label: 'Добавить статью', onPress: createCategory }}
           onSelect={item => { setSelectedId(item.id); setError(''); }} onClose={() => setIsArticleOpen(false)} />
         <RecurrenceModal visible={isRegularityOpen} value={recurrence} startDate={parseDate(date)}
-          onClose={() => setIsRegularityOpen(false)} onSave={setRecurrence} />
+          onClose={() => setIsRegularityOpen(false)} onSave={rule => {
+            setRecurrence(rule);
+            if (rule.custom) setDate(displayDate(rule.startDate));
+          }} />
+        <ConfirmModal visible={confirmStop} title="Отключить повторение?"
+          message={scheduleEdit ? 'Ожидаемые события и напоминания будут отменены. Проведенные операции сохранятся.'
+            : 'В плане останется одна операция на выбранную дату. Напоминания серии будут отменены.'}
+          confirmText="Отключить" onCancel={() => setConfirmStop(false)}
+          onConfirm={() => { setConfirmStop(false); handleSave(true); }} />
         <NotificationSettingsModal visible={isNotificationVisible} value={notifications}
           onClose={() => setIsNotificationVisible(false)} onSave={setNotifications} />
       </Modal>

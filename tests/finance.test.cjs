@@ -13,6 +13,8 @@ const { createFinance, accountTotal } = require('../src/utils/finance.ts');
 const { periodTotal, operationsInPeriod } = require('../src/utils/operationTotals.ts');
 const { tablePeriods, tableCells, planSummary } = require('../src/utils/table.ts');
 const { getTableRows } = require('../src/utils/articles.ts');
+const { occurrenceDates, scheduleError } = require('../src/utils/occurrences.ts');
+const { remindersFor, reconcileReminders } = require('../src/utils/reminders.ts');
 hooks.deregister();
 
 function setup() {
@@ -105,7 +107,8 @@ test('table groups the last day of a previous month by local week, month and qua
 function grid(store, view = 'Месяц', anchor = new Date(2026, 10, 30), fact = true) {
   const { articles, operations } = store.getSnapshot();
   const rows = getTableRows(articles);
-  const cells = tableCells(rows, tablePeriods(anchor, view), operations, store.getSnapshot().activePlanId, fact);
+  const cells = tableCells(rows, tablePeriods(anchor, view), operations, store.getSnapshot().activePlanId, fact,
+    store.getSnapshot().schedules);
   return (key, index = 0) => cells[index].get(rows.find(r => r.type === key)?.id ?? key);
 }
 
@@ -302,4 +305,155 @@ test('invalid plans and cross-mode writes fail without publishing a change', () 
   assert.ok(store.deleteOperation(plan.id));
   assert.ok(store.deleteOperation(plan.id, 'other'));
   assert.equal(store.getSnapshot(), snapshot);
+});
+
+const once = { frequency: 'none', custom: false, interval: 1 };
+const monthly = { ...once, frequency: 'monthly' };
+const weekly = { ...once, frequency: 'weekly' };
+const custom = { custom: true, interval: 2, startDate: '2026-12-01', end: { kind: 'never' } };
+const notification = { enabled: true, message: 'Аренда', startDate: null, endDate: null,
+  time: { hours: 9, minutes: 15 } };
+
+test('daily interval and count are anchored at the start, even in a later window', () => {
+  const rule = { ...custom, frequency: 'daily', interval: 5, end: { kind: 'count', occurrenceCount: 4 } };
+  assert.deepEqual(occurrenceDates(custom.startDate, rule, '2026-12-07', '2027-01-01'),
+    ['2026-12-11', '2026-12-16']);
+  assert.deepEqual(occurrenceDates('2026-12-31', { ...once, frequency: 'daily' }, '2026-12-01','2027-01-02'),
+    ['2026-12-31','2027-01-01','2027-01-02']);
+});
+
+test('ISO weeks, multiple weekdays, duplicate removal and inclusive end date', () => {
+  const rule = { ...custom, frequency: 'weekly', weekdays: [5,1,3,3], end: { kind: 'date', endDate: '2026-12-16' } };
+  assert.deepEqual(occurrenceDates(custom.startDate, rule, '2026-11-30', '2027-01-31'),
+    ['2026-12-02','2026-12-04','2026-12-14','2026-12-16']);
+  assert.deepEqual(occurrenceDates('2026-12-28', weekly, '2026-12-28','2027-01-05'), ['2026-12-28','2027-01-04']);
+});
+
+test('missing days are skipped without shifting later months or leap years', () => {
+  assert.deepEqual(occurrenceDates('2024-01-31', monthly, '2024-01-01', '2024-05-31'),
+    ['2024-01-31','2024-03-31','2024-05-31']);
+  assert.deepEqual(occurrenceDates('2024-02-29', { ...once, frequency: 'yearly' }, '2024-01-01', '2028-12-31'),
+    ['2024-02-29','2028-02-29']);
+  const rule = { ...custom, frequency: 'monthly', monthDays: [5,20,20,29,30,31] };
+  assert.deepEqual(occurrenceDates(custom.startDate, rule, '2027-01-01','2027-03-31'), ['2027-02-05','2027-02-20']);
+  assert.deepEqual(occurrenceDates(custom.startDate, { ...custom, frequency: 'yearly' }, '2027-01-01','2030-12-01'),
+    ['2028-12-01','2030-12-01']);
+});
+
+test('invalid schedule or time cannot publish a financial change', () => {
+  const { store, expense } = setup();
+  const before = store.getSnapshot();
+  for (const recurrence of [
+    { ...custom, frequency: 'weekly', weekdays: [] },
+    { ...custom, frequency: 'monthly', monthDays: [32] },
+    { ...custom, frequency: 'daily', interval: 0 },
+    { ...custom, frequency: 'daily', end: { kind: 'count', occurrenceCount: 0 } },
+    { ...custom, frequency: 'daily', end: { kind: 'date', endDate: '2026-11-30' } },
+  ]) assert.ok(store.addOperation({ ...expense, date: custom.startDate, recurrence }));
+  assert.ok(scheduleError(expense.date, once, { ...notification, time: { hours: 24, minutes: 0 } }));
+  assert.equal(store.getSnapshot(), before);
+});
+
+test('planned salary is projected once per month and stops without touching accounts', () => {
+  const { store, income } = setup();
+  const { accounts, activePlanId: planId } = store.getSnapshot();
+  const salary = { ...planned(income, planId), amount: '50000', recurrence: monthly, notifications: notification };
+  assert.equal(store.addOperation(salary), null);
+  const read = grid(store, 'Месяц', new Date(2026,11,1), false);
+  for (let i = 0; i < 12; i++) assert.equal(read(income.articleId, i).value, '50000,00');
+  const op = read(income.articleId).operations[0];
+  assert.equal(op.occurrenceId, op.id + '@2026-12-15');
+  assert.equal(forecast(store, 'Квартал', new Date(2027,0,1)).income, '150000,00');
+  store.savePlan('Другой');
+  assert.equal(forecast(store).income, '0,00');
+  store.selectPlan(planId);
+  assert.equal(store.updateOperation(op.id, { ...salary, recurrence: once }), null);
+  assert.equal(forecast(store).income, '50000,00');
+  assert.equal(forecast(store, 'Месяц', new Date(2027,0,1)).income, '0,00');
+  assert.equal(store.getSnapshot().operations[0].notifications, undefined);
+  assert.equal(store.getSnapshot().accounts, accounts);
+});
+
+test('expected payments require confirmation, retain history across edits and cannot post twice', () => {
+  const { store, expense } = setup();
+  const draft = { ...expense, recurrence: monthly, notifications: notification };
+  assert.equal(store.addOperation(draft), null);
+  const series = store.getSnapshot().schedules[0];
+  assert.equal(store.getSnapshot().operations.length, 0);
+  assert.equal(grid(store)(expense.articleId, 1).value, '—');
+  assert.equal(grid(store)(expense.articleId, 1).expected.length, 1);
+  assert.equal(accountTotal(store.getSnapshot().accounts), 1000000);
+  assert.ok(store.confirmOccurrence(series.id, '2026-12-16'));
+  assert.equal(store.confirmOccurrence(series.id, expense.date), null);
+  assert.ok(store.confirmOccurrence(series.id, expense.date));
+  assert.equal(accountTotal(store.getSnapshot().accounts), 800000);
+  const posted = store.getSnapshot().operations[0];
+  assert.equal(grid(store)(expense.articleId, 1).expected.length, 0);
+  assert.equal(store.updateSchedule(series.id, { ...draft, recurrence: weekly, amount: '500' }), null);
+  assert.equal(grid(store)(expense.articleId, 1).expected.length, 2);
+  assert.equal(grid(store)(expense.articleId, 1).value, '2000,00');
+  assert.ok(store.confirmOccurrence(series.id, expense.date));
+  assert.equal(store.updateSchedule(series.id, { ...draft, recurrence: once }), null);
+  assert.equal(store.getSnapshot().schedules.length, 0);
+  assert.equal(store.getSnapshot().operations[0], posted);
+  assert.ok(store.confirmOccurrence(series.id, '2026-12-22'));
+  assert.equal(accountTotal(store.getSnapshot().accounts), 800000);
+});
+
+test('turning a posted operation into a schedule preserves its payment', () => {
+  const { store, income } = setup();
+  store.addOperation(income);
+  const { operations, accounts } = store.getSnapshot();
+  assert.equal(store.updateOperation(operations[0].id, { ...income, recurrence: monthly }), null);
+  assert.equal(store.getSnapshot().accounts, accounts);
+  assert.equal(grid(store)(income.articleId, 1).expected.length, 0);
+  assert.equal(grid(store)(income.articleId, 2).expected.length, 1);
+  assert.ok(store.deleteOperation(operations[0].id));
+  assert.equal(store.deleteSchedule(store.getSnapshot().schedules[0].id), null);
+  assert.equal(store.deleteOperation(operations[0].id), null);
+  assert.equal(store.getSnapshot().schedules.length, 0);
+});
+
+test('one-off and recurring local reminders respect time, bounds, confirmations and queue size', () => {
+  const { store, expense } = setup();
+  const now = new Date(2026,11,1);
+  store.addOperation({ ...expense, notifications: notification });
+  const result = () => remindersFor([...store.getSnapshot().operations, ...store.getSnapshot().schedules], now).desired;
+  assert.equal(result()[0].at, new Date(2026,11,15,9,15).getTime());
+  const id = store.getSnapshot().operations[0].id;
+  store.updateOperation(id, { ...expense, notifications: { ...notification, enabled: false } });
+  assert.equal(result().length, 0);
+  store.addOperation({ ...expense, recurrence: monthly, notifications: { ...notification,
+    startDate: '2027-01-01', endDate: '2027-02-15' } });
+  assert.equal(result().length, 2);
+  const series = store.getSnapshot().schedules[0];
+  store.confirmOccurrence(series.id, '2027-01-15');
+  assert.equal(result().length, 1);
+  store.updateSchedule(series.id, { ...expense, recurrence: { ...once, frequency: 'daily' }, notifications: notification });
+  assert.equal(result().length, 48);
+  store.deleteSchedule(series.id);
+  assert.equal(result().length, 0);
+});
+
+test('reconciliation is idempotent and reports permission, scheduling and cancellation failures', async () => {
+  const items = new Map([['unrelated', { id: 'unrelated' }]]);
+  const desired = [{ id: 'moneymap:op@2026-12-01', at: 100, message: 'Оплата', sourceId: 'op' }];
+  let calls = 0;
+  const driver = { list: async () => [...items.values()], allowed: async () => true,
+    schedule: async item => { calls++; items.set(item.id, item); return item.id; },
+    cancel: async id => { items.delete(id); } };
+  assert.deepEqual(await reconcileReminders(driver, desired), []);
+  await reconcileReminders(driver, desired);
+  assert.equal(calls, 1);
+  await reconcileReminders(driver, [{ ...desired[0], at: 200 }]);
+  assert.equal(calls, 2);
+  const fail = async () => { throw Error('OS error'); };
+  assert.equal((await reconcileReminders({ ...driver, cancel: fail }, desired)).length, 1);
+  assert.equal(calls, 2);
+  assert.equal((await reconcileReminders({ ...driver, allowed: async () => false }, desired)).length, 1);
+  assert.equal(items.size, 1);
+  assert.equal((await reconcileReminders({ ...driver, schedule: fail }, desired)).length, 1);
+  await reconcileReminders(driver, desired);
+  await reconcileReminders(driver, []);
+  assert.deepEqual([...items.keys()], ['unrelated']);
 });

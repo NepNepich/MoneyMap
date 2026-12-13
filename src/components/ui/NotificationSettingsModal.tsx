@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, Switch, Pressable, TextInput, Image } from 'react-native';
 import { CalendarModal } from './CalendarModal';
 import { TimePickerModal } from './TimePickerModal';
+import { notificationAvailable } from '../../utils/localNotifications';
 import { FormModal, styles } from './FormModal';
 import { localDateKey, displayDate, displayTime, parseDate, validTime, type NotificationSettings } from '../../utils/schedule';
 
@@ -58,6 +59,11 @@ function Settings({ value, onSave, onClose }: NotificationSettingsModalProps) {
       </View>
       {enabled && (
         <>
+          <Text style={styles.inputLabel}>
+            {notificationAvailable
+              ? 'Напоминания действуют до перезапуска приложения. Для длинных серий открывайте приложение регулярно.'
+              : 'В этой сборке системные уведомления недоступны. Настройки сохранятся только в памяти.'}
+          </Text>
           <Text style={styles.inputLabel}>Текст уведомления</Text>
           <TextInput style={styles.input} value={message} onChangeText={setMessage} placeholder="Введите комментарий" />
           {(['start', 'end'] as const).map(target => {

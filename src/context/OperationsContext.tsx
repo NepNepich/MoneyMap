@@ -1,4 +1,6 @@
-import React, { createContext, useContext, useState, useSyncExternalStore } from 'react';
+import React, { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
+import { AppState } from 'react-native';
+import { syncNotifications } from '../utils/localNotifications';
 import { createFinance } from '../utils/finance';
 import type { Article } from '../utils/articles';
 
@@ -43,6 +45,21 @@ export const OperationsProvider: React.FC<{
   const [finance] = useState(() => createFinance(initialArticles));
   const { getSnapshot, subscribe, ...actions } = finance;
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const { operations, schedules } = snapshot;
+  useEffect(() => {
+    syncNotifications(operations, schedules);
+  }, [operations, schedules]);
+  useEffect(() => {
+    const refresh = () => {
+      const current = getSnapshot();
+      syncNotifications(current.operations, current.schedules);
+    };
+    const listener = AppState.addEventListener('change', state => {
+      if (state === 'active') refresh();
+    });
+    const timer = setInterval(refresh, 60 * 60 * 1000);
+    return () => { listener.remove(); clearInterval(timer); };
+  }, [getSnapshot]);
   const getArticle = (id: string) => snapshot.articles.find(item => item.id === id);
 
   return (

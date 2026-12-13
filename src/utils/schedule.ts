@@ -70,8 +70,15 @@ export type RecurrenceRule =
 
 export const units = { daily: 'День', weekly: 'Неделя', monthly: 'Месяц', yearly: 'Год' };
 
-export function recurrenceLabel(rule: RecurrenceRule) {
-  if (!rule.custom) return frequencies[rule.frequency];
+export function recurrenceLabel(rule: RecurrenceRule, date?: string) {
+  if (!rule.custom) {
+    const start = parseDate(date);
+    if (start && rule.frequency === 'monthly') return `Каждый месяц, ${start.getDate()}-го`;
+    if (start && rule.frequency === 'weekly') return `Каждую неделю, ${weekdays[(start.getDay() || 7) - 1]}`;
+    return frequencies[rule.frequency];
+  }
   const short = { daily: 'дн.', weekly: 'нед.', monthly: 'мес.', yearly: 'г.' };
-  return `Интервал ${rule.interval} ${short[rule.frequency]}`;
+  const days = rule.frequency === 'weekly' ? rule.weekdays.map(day => weekdays[day - 1])
+    : rule.frequency === 'monthly' ? rule.monthDays : [];
+  return `Интервал ${rule.interval} ${short[rule.frequency]}${days.length ? ' · ' + days.join(', ') : ''}`;
 }

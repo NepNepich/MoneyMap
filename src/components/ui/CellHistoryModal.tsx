@@ -7,6 +7,10 @@ const iconTrash = require('../../assets/icon-trash.png');
 
 export interface OperationHistoryItem {
   id: string;
+  sourceId: string;
+  expected?: string;
+  series?: boolean;
+  scheduleOnly?: boolean;
   date: string;
   comment: string;
   description: string;
@@ -22,6 +26,7 @@ interface CellHistoryModalProps {
   history: OperationHistoryItem[];
   onAdd: () => void;
   onEditItem: (id: string) => void;
+  onConfirmItem: (id: string, date: string) => string | null;
   onDeleteItem: (id: string) => string | null;
 }
 
@@ -35,9 +40,13 @@ export const CellHistoryModal: React.FC<CellHistoryModalProps> = ({
   total,
   onEditItem,
   onDeleteItem,
+  onConfirmItem,
 }) => {
   const [error, setError] = useState('');
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [posting, setPosting] = useState(false);
+  const [showSchedules, setShowSchedules] = useState(false);
+  const schedules = history.filter(item => item.scheduleOnly);
   const pending = pendingId && history.find(item => item.id === pendingId);
   return (
     <Modal onRequestClose={onClose} visible={visible} transparent={true} animationType="fade">
@@ -51,7 +60,12 @@ export const CellHistoryModal: React.FC<CellHistoryModalProps> = ({
               <Text style={styles.total}>Итого {total} ₽</Text>
               <FlatList
                 style={styles.listContainer}
-                data={history}
+                data={showSchedules && schedules.length ? schedules : history.filter(item => !item.scheduleOnly)}
+                ListFooterComponent={schedules.length ? (
+                  <Pressable style={styles.post} onPress={() => setShowSchedules(!showSchedules)}>
+                    <Text style={styles.primaryButtonText}>{showSchedules ? 'К операциям периода' : 'Другие расписания статьи'}</Text>
+                  </Pressable>
+                ) : undefined}
                 keyExtractor={item => item.id}
                 ListEmptyComponent={<Text style={styles.emptyState}>За выбранный период операций нет</Text>}
                 renderItem={({ item }) => (
@@ -67,14 +81,21 @@ export const CellHistoryModal: React.FC<CellHistoryModalProps> = ({
                         </View>
                         {!!item.description && <Text style={styles.itemComment}>{item.description}</Text>}
                         {!!item.comment && <Text style={styles.itemComment}>{item.comment}</Text>}
+                        {item.expected && (
+                          <Pressable style={styles.post} onPress={() => {
+                            setPosting(true); setError(''); setPendingId(item.id);
+                          }}>
+                            <Text style={styles.primaryButtonText}>Провести</Text>
+                          </Pressable>
+                        )}
                       </View>
 
                       {/* Кнопки действий (выровнены по высоте с суммой) */}
                       <View style={styles.itemActions}>
-                        <Pressable style={styles.iconActionButton} accessibilityRole="button" accessibilityLabel="Редактировать" onPress={() => onEditItem(item.id)}>
+                        <Pressable style={styles.iconActionButton} accessibilityRole="button" accessibilityLabel="Редактировать" onPress={() => onEditItem(item.sourceId)}>
                           <Image source={iconEdit} style={styles.actionIconImage} resizeMode="contain" />
                         </Pressable>
-                        <Pressable style={styles.iconActionButton} accessibilityRole="button" accessibilityLabel="Удалить" onPress={() => { setError(''); setPendingId(item.id); }}>
+                        <Pressable style={styles.iconActionButton} accessibilityRole="button" accessibilityLabel="Удалить" onPress={() => { setPosting(false); setError(''); setPendingId(item.id); }}>
                           <Image source={iconTrash} style={styles.actionIconImage} resizeMode="contain" />
                         </Pressable>
                       </View>
@@ -98,11 +119,15 @@ export const CellHistoryModal: React.FC<CellHistoryModalProps> = ({
           </TouchableWithoutFeedback>
         </View>
       </TouchableWithoutFeedback>
-      <ConfirmModal visible={visible && !!pending} title="Удалить операцию?" destructive
-        message={pending ? [pending.date, pending.amount, pending.description, pending.comment].filter(Boolean).join(' · ') : ''}
-        confirmText="Удалить" onCancel={() => setPendingId(null)}
+      <ConfirmModal visible={visible && !!pending} title={posting ? 'Провести операцию?' : pending && pending.series ? 'Удалить серию?' : 'Удалить операцию?'}
+        destructive={!posting}
+        message={pending ? [pending.date, pending.amount, pending.description, pending.comment,
+          posting ? 'Баланс счета изменится.' : pending.series ? 'Отменятся все повторения и напоминания. Проведенные операции сохранятся.' : '']
+          .filter(Boolean).join(' · ') : ''}
+        confirmText={posting ? 'Провести' : 'Удалить'} onCancel={() => setPendingId(null)}
         onConfirm={() => {
-          if (pending) setError(onDeleteItem(pending.id) ?? '');
+          if (pending) setError((posting && pending.expected ? onConfirmItem(pending.sourceId, pending.expected)
+            : onDeleteItem(pending.sourceId)) ?? '');
           setPendingId(null);
         }} />
     </Modal>
@@ -209,6 +234,7 @@ const styles = StyleSheet.create({
     height: 24,
   },
 
+  post: { backgroundColor: '#116F63', padding: 8, marginTop: 6, borderRadius: 8 },
   actionsGrid: {
     gap: 12, // <--- Отступ между кнопками
   },

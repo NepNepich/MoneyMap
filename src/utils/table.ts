@@ -1,5 +1,6 @@
 import type { TableRow, ArticleType, Article } from './articles';
-import type { Operation } from './finance';
+import { occurrenceDates, occurrenceId, repeats } from './occurrences';
+import type { Operation, Schedule } from './finance';
 import { periodTotal } from './operationTotals';
 import { localDateKey } from './schedule';
 
@@ -30,33 +31,52 @@ export function tablePeriods(anchor: Date, view: TableView) {
 }
 
 type Period = ReturnType<typeof tablePeriods>[number];
-type Cell = { operations: Operation[]; value: string };
+type Cell = { operations: Operation[]; expected: { series: Schedule; date: string }[]; value: string };
 
 const sections: Record<ArticleType, TableRow['type']> = {
   income: 'header', expense: 'header_expense', credit: 'credits', deposit: 'deposits',
 };
 
 // Индекс хранит ссылки на операции. Итоговые строки включают только движения за период.
-export function tableCells(rows: TableRow[], periods: Period[], operations: Operation[], planId: string, fact: boolean) {
+export function tableCells(rows: TableRow[], periods: Period[], operations: Operation[], planId: string, fact: boolean, schedules: Schedule[] = []) {
   const articles = rows.filter((row): row is Article => row.type in sections);
   const byId = new Map(articles.map(row => [row.id, row]));
   const byType = new Map(rows.map(row => [row.type, row]));
   const columns = periods.map(() => new Map<string, Cell>());
-  for (const op of operations) {
-    if (op.isFact !== fact || (!fact && op.planId !== planId)) continue;
+  if (!periods.length) return columns;
+  const from = periods[0].from;
+  const to = periods[periods.length - 1].to;
+  function place(op: Operation, series?: Schedule) {
     const index = periods.findIndex(period => op.date >= period.from && op.date <= period.to);
     const article = byId.get(op.articleId);
-    if (index < 0 || !article) continue;
+    if (index < 0 || !article) return;
     const column = columns[index];
     const include = (row?: TableRow) => {
       if (!row) return;
-      const cell = column.get(row.id) ?? { operations: [], value: '' };
-      cell.operations.push(op);
+      const cell: Cell = column.get(row.id) ?? { operations: [], expected: [], value: '' };
+      if (series) cell.expected.push({ series, date: op.date });
+      else cell.operations.push(op);
       column.set(row.id, cell);
     };
     include(article);
     include(byType.get(sections[article.type]));
     if (article.type === 'income' || article.type === 'expense') include(byType.get('balance'));
+  }
+  for (const op of operations) {
+    if (op.isFact !== fact || (!fact && op.planId !== planId)) continue;
+    if (!op.isFact && op.type && repeats(op.recurrence)) {
+      for (const date of occurrenceDates(op.date, op.recurrence, from, to)) {
+        place({ ...op, date, occurrenceId: occurrenceId(op.id, date) });
+      }
+    } else place(op);
+  }
+  if (fact) {
+    for (const series of schedules) {
+      const confirmed = new Set(series.confirmed);
+      for (const date of occurrenceDates(series.date, series.recurrence, from, to)) {
+        if (!confirmed.has(date)) place({ ...series, date }, series);
+      }
+    }
   }
   for (const column of columns) {
     for (const [id, cell] of column) {

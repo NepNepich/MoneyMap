@@ -27,11 +27,11 @@ export const TableScreen: React.FC = () => {
   // Факт / План
   const [isFact, setIsFact] = useState(true);
 
-  const { activePlanId, articles, operations } = useOperations();
+  const { activePlanId, articles, operations, schedules } = useOperations();
   const rows = useMemo(() => getTableRows(articles), [articles]);
   const columns = useMemo(() => tablePeriods(selectedDate, viewType), [selectedDate, viewType]);
-  const cells = useMemo(() => tableCells(rows, columns, operations, activePlanId, isFact),
-    [rows, columns, operations, activePlanId, isFact]);
+  const cells = useMemo(() => tableCells(rows, columns, operations, activePlanId, isFact, schedules),
+    [rows, columns, operations, activePlanId, isFact, schedules]);
 
   return (
     <SafeAreaView

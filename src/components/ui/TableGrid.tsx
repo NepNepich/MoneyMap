@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Pressable } from 'react-native';
-import { CellHistoryModal } from './CellHistoryModal';
+import { occurrenceId, repeats } from '../../utils/occurrences';
+import { CellHistoryModal, type OperationHistoryItem } from './CellHistoryModal';
 import { EditOperationModal } from './EditOperationModal';
 import { AddOperationModal } from './AddOperationModal';
 import { LoanModal } from './LoanModal';
@@ -32,7 +33,7 @@ export const TableGrid: React.FC<TableGridProps> = ({
    isFact = true,
   }) => {
 
-  const { articles, accounts, operations, activePlanId, getPlan, updateOperation, deleteOperation } = useOperations();
+  const { articles, accounts, operations, schedules, confirmOccurrence, deleteSchedule, activePlanId, getPlan, updateOperation, deleteOperation } = useOperations();
   const articleMap = useMemo(() => new Map(articles.map(item => [item.id, item])), [articles]);
   const names = useMemo(() => new Map(accounts.map(item => [item.id, item.title])), [accounts]);
   const planId = isFact ? undefined : activePlanId;
@@ -47,22 +48,45 @@ export const TableGrid: React.FC<TableGridProps> = ({
   const article = selected ? articleMap.get(selected.id) : undefined;
   const period = selected && columns[selected.index];
   const cell = selected && cells[selected.index].get(selected.id);
-  const editing = editId ? operations.find(op => op.id === editId) : undefined;
+  const schedule = isFact && editId ? schedules.find(item => item.id === editId) : undefined;
+  const editing = schedule ?? (editId ? operations.find(op => op.id === editId) : undefined);
   const initialDate = period ? displayDate(selected?.index === current ? today : period.from) : '';
   const closeForm = () => { setAdding(false); setEditId(null); };
   const credit = row?.type === 'credit' || row?.type === 'credits';
   const deposit = row?.type === 'deposit' || row?.type === 'deposits';
-  const history = useMemo(() => {
-    if (!cell || !row) return [];
-    return [...cell.operations].sort((a, b) => b.date.localeCompare(a.date)).map(op => ({
-      id: op.id,
-      date: displayDate(op.date),
-      comment: op.comment,
-      description: [!article && articleMap.get(op.articleId)?.name, op.accountId && names.get(op.accountId)]
-        .filter(Boolean).join(' · '),
-      amount: signedAmount(op, row.type === 'balance').replace('.', ',') + ' ₽',
-    }));
-  }, [cell, row, article, articleMap, names]);
+  const history = useMemo<OperationHistoryItem[]>(() => {
+    if (!row) return [];
+    const items: OperationHistoryItem[] = [...(cell?.operations ?? [])]
+      .sort((a, b) => b.date.localeCompare(a.date)).map(op => ({
+        id: op.occurrenceId ?? op.id, sourceId: op.id,
+        series: !op.isFact && !!op.type && repeats(op.recurrence),
+        date: displayDate(op.date),
+        comment: op.comment,
+        description: [!article && articleMap.get(op.articleId)?.name, op.accountId && names.get(op.accountId),
+          op.occurrenceId && (isFact ? 'Проведено' : 'Серия')].filter(Boolean).join(' · '),
+        amount: signedAmount(op, row.type === 'balance').replace('.', ',') + ' ₽',
+      }));
+    const visible = new Set<string>();
+    for (const { series, date } of cell?.expected ?? []) {
+      visible.add(series.id);
+      items.push({
+        id: occurrenceId(series.id, date), sourceId: series.id, expected: date, series: true,
+        date: displayDate(date), comment: series.comment,
+        description: ['Ожидается', articleMap.get(series.articleId)?.name, names.get(series.accountId)].join(' · '),
+        amount: series.amount.replace('.', ',') + ' ₽',
+      });
+    }
+    // Даже если все события проведены или в периоде нет подходящих дат, правило доступно из статьи.
+    if (article) {
+      for (const source of isFact ? schedules : operations) {
+        if (source.articleId !== article.id || source.planId !== planId || !source.type ||
+            !repeats(source.recurrence) || visible.has(source.id) || items.some(item => item.sourceId === source.id)) continue;
+        items.push({ id: source.id, sourceId: source.id, series: true, scheduleOnly: true, date: displayDate(source.date),
+          amount: source.amount.replace('.', ',') + ' ₽', description: 'Расписание · начало серии', comment: source.comment });
+      }
+    }
+    return items;
+  }, [cell, row, article, articleMap, names, schedules, operations, isFact, planId]);
 
   // Цвет текста в зависимости от типа и значения
   const getValueColor = (val: string, isPlan: boolean, isBalanceRow: boolean) => {
@@ -138,6 +162,7 @@ export const TableGrid: React.FC<TableGridProps> = ({
                   <View key={article.id} style={styles.dataRow}>
                     {columns.map((col, colIndex) => {
                       const val = cells[colIndex].get(article.id)?.value ?? '—';
+                      const pending = cells[colIndex].get(article.id)?.expected.length;
                       const color = getValueColor(val, !isFact, isBalanceRow);
                       const isCurrent = current === colIndex;
 
@@ -145,7 +170,7 @@ export const TableGrid: React.FC<TableGridProps> = ({
                         <Pressable
                           key={col.from}
                           accessibilityRole="button"
-                          accessibilityLabel={`${article.name}, ${col.label.replace('\n', ' ')}, ${val}`}
+                          accessibilityLabel={`${article.name}, ${col.label.replace('\n', ' ')}, ${val}${pending ? ', ожидается: ' + pending : ''}`}
                           style={[
                             styles.cellValue,
                             { width: dataColWidth, backgroundColor: isEven ? '#FFFFFF' : '#F3F9F3' },
@@ -153,6 +178,7 @@ export const TableGrid: React.FC<TableGridProps> = ({
                           ]}
                           onPress={() => setSelected({ id: article.id, index: colIndex })}
                         >
+                          {!!pending && <Text style={{ position: 'absolute', top: 0, right: 3, color: '#116F63' }}>◷</Text>}
                           <Text style={[styles.cellValueText, { color }]} numberOfLines={1} adjustsFontSizeToFit>{val}</Text>
                         </Pressable>
                       );
@@ -183,7 +209,9 @@ export const TableGrid: React.FC<TableGridProps> = ({
           history={history}
           onAdd={() => setAdding(true)}
           onEditItem={setEditId}
-          onDeleteItem={id => deleteOperation(id, planId)}
+          onConfirmItem={confirmOccurrence}
+          onDeleteItem={id => isFact && schedules.some(item => item.id === id)
+            ? deleteSchedule(id) : deleteOperation(id, planId)}
         />
       )}
       {((adding && !credit && !deposit) || !!editing?.type) && (
@@ -191,6 +219,9 @@ export const TableGrid: React.FC<TableGridProps> = ({
           visible
           onClose={closeForm}
           editing={editing?.type ? editing : undefined}
+          scheduleEdit={!!schedule}
+          posted={!!editing?.isFact && ('occurrenceId' in editing && !!editing.occurrenceId ||
+            schedules.some(item => item.originId === editing.id))}
           article={article}
           initialType={row?.type === 'header_expense' ? 'expense' : undefined}
           lockMode
