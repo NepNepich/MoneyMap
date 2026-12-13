@@ -24,24 +24,18 @@ import {
   formatAccountBalance,
 } from '../context/AccountsContext';
 
-
-
-
 export const AccountsScreen: React.FC = () => {
   const { openMenu } = useMenu();
   const router = useRouter();
 
-  const [activeIndex, setActiveIndex] = useState(0);
-
-  const {
-  accounts,
-  totalBalanceKopecks,
-} = useAccounts();
+  const { accounts, totalBalanceKopecks } = useAccounts();
+  const [page, setActiveIndex] = useState(0);
+  const activeIndex = Math.max(0, Math.min(page, accounts.length - 1));
 
   // Реальная ширина карусели
   const [carouselWidth, setCarouselWidth] = useState(0);
 
-const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   // Переход на выбранную карточку
   const scrollToIndex = (index: number) => {
     if (index < 0 || index >= accounts.length) {
@@ -99,7 +93,7 @@ const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
             Общий баланс
           </Text>
 
-          <Text style={styles.totalBalance}>
+          <Text style={styles.totalBalance} numberOfLines={1} adjustsFontSizeToFit>
             {formatAccountBalance(totalBalanceKopecks)}
           </Text>
         </View>
@@ -123,31 +117,39 @@ const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
             }
           }}
         >
-          <ScrollView
-            ref={scrollRef}
-            horizontal
-            pagingEnabled
-            decelerationRate="fast"
-            showsHorizontalScrollIndicator={false}
-            scrollEventThrottle={16}
-            onScroll={handleScroll}
-            onMomentumScrollEnd={handleScroll}
-          >
-            {accounts.map((account, index) => (
-              <View
-                key={index}
-                style={{ width: carouselWidth || '100%' }}
-              >
-              <AccountCard
-                title={account.title}
-                subtitle={account.subtitle}
-                balanceText={formatAccountBalance(
-                  account.balanceKopecks
-                )}
-              />
-              </View>
-            ))}
-          </ScrollView>
+          {accounts.length === 0 ? (
+            <View style={styles.empty}>
+              <Text style={styles.balanceLabel}>Добавьте первый счет</Text>
+            </View>
+          ) : (
+            <ScrollView
+              ref={scrollRef}
+              horizontal
+              pagingEnabled
+              decelerationRate="fast"
+              showsHorizontalScrollIndicator={false}
+              scrollEventThrottle={16}
+              onScroll={handleScroll}
+              onMomentumScrollEnd={handleScroll}
+            >
+              {accounts.map((account) => (
+                <View
+                  key={account.id}
+                  style={{ width: carouselWidth || '100%' }}
+                >
+                  <AccountCard
+                    title={account.title}
+                    subtitle={account.subtitle}
+                    balanceText={formatAccountBalance(account.balanceKopecks)}
+                    onPress={() => router.push({
+                      pathname: '/add-account',
+                      params: { accountId: account.id },
+                    })}
+                  />
+                </View>
+              ))}
+            </ScrollView>
+          )}
         </View>
 
         {/* ТОЧКИ ПЕРЕКЛЮЧЕНИЯ */}
@@ -235,6 +237,12 @@ const styles = StyleSheet.create({
   carouselWrapper: {
     marginTop: 10,
     height: 250,
+  },
+
+  empty: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 
   paginationWrapper: {

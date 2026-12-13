@@ -18,6 +18,7 @@ interface AccountsContextType {
     title: string,
     balanceKopecks: number
   ) => void;
+  updateAccount: (id: string, changes: Omit<Account, 'id'>) => void;
   totalBalanceKopecks: number;
 }
 
@@ -49,12 +50,9 @@ const AccountsContext = createContext<
 export const formatAccountBalance = (
   kopecks: number
 ): string => {
-  return (
-    (kopecks / 100).toLocaleString('ru-RU', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }) + ' ₽'
-  );
+  const rubles = Math.floor(Math.abs(kopecks) / 100).toLocaleString('ru-RU');
+  const fraction = String(Math.abs(kopecks) % 100).padStart(2, '0');
+  return `${kopecks < 0 ? '-' : ''}${rubles},${fraction} ₽`;
 };
 
 export const AccountsProvider: React.FC<{
@@ -77,6 +75,12 @@ export const AccountsProvider: React.FC<{
     setAccounts((prev) => [...prev, newAccount]);
   };
 
+  const updateAccount = (id: string, changes: Omit<Account, 'id'>) => {
+    setAccounts((prev) => prev.map((account) =>
+      account.id === id ? { ...account, ...changes } : account
+    ));
+  };
+
   const totalBalanceKopecks = accounts.reduce(
     (sum, account) => sum + account.balanceKopecks,
     0
@@ -87,6 +91,7 @@ export const AccountsProvider: React.FC<{
       value={{
         accounts,
         addAccount,
+        updateAccount,
         totalBalanceKopecks,
       }}
     >

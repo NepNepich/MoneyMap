@@ -14,7 +14,12 @@ interface AccountCardProps {
 
 export const AccountCard: React.FC<AccountCardProps> = ({ title, subtitle, balanceText, onPress }) => {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.wrapper, pressed && styles.pressed]}>
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`Изменить счет ${title}, ${subtitle}, ${balanceText}`}
+      style={({ pressed }) => [styles.wrapper, pressed && styles.pressed]}
+    >
       <LinearGradient
         colors={['#12A58B', '#073F35']} 
         start={{ x: 0, y: 0 }}
@@ -26,15 +31,15 @@ export const AccountCard: React.FC<AccountCardProps> = ({ title, subtitle, balan
           <Image source={cardIcon} style={styles.cardIcon} resizeMode="contain" />
           
           <View style={styles.textContainer}>
-            <Text style={styles.title}>{title}</Text>
-            <Text style={styles.subtitle}>{subtitle}</Text>
+            <Text style={styles.title} numberOfLines={2}>{title}</Text>
+            {subtitle ? <Text style={styles.subtitle} numberOfLines={1}>{subtitle}</Text> : null}
           </View>
 
           <Image source={settingsIcon} style={styles.settingsIcon} resizeMode="contain" />
         </View>
 
         {/* Сумма теперь будет чуть выше за счет изменения justifyContent */}
-        <Text style={styles.balance}>{balanceText}</Text>
+        <Text style={styles.balance} numberOfLines={1} adjustsFontSizeToFit>{balanceText}</Text>
       </LinearGradient>
     </Pressable>
   );

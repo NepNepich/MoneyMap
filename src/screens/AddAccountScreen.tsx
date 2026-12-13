@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, Text, StyleSheet, KeyboardAvoidingView, Platform, ScrollView, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppTextField } from '../components/ui/AppTextField';
@@ -6,100 +6,131 @@ import { AppButton } from '../components/ui/AppButton';
 import { IconButton } from '../components/ui/IconButton';
 import { useMenu } from '../context/MenuContext';
 import { colors } from '../theme/tokens';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAccounts } from '../context/AccountsContext';
-import { parseAmountToKopeyks } from '../utils/money';
+import { formatKopecks, parseAmountToKopeyks } from '../utils/money';
 
 export const AddAccountScreen: React.FC = () => {
   const { openMenu } = useMenu();
   const router = useRouter();
-  const [accountName, setAccountName] = useState('');
-  const [amount, setAmount] = useState('');
-  const { addAccount } = useAccounts();
+  const { accountId } = useLocalSearchParams<{ accountId?: string }>();
+  const { accounts, addAccount, updateAccount, totalBalanceKopecks } = useAccounts();
+  const account = accounts.find(({ id }) => id === accountId);
+  const editing = accountId !== undefined;
+  const [accountName, setAccountName] = useState(account?.title ?? '');
+  const [subtitle, setSubtitle] = useState(account?.subtitle ?? '');
+  const [amount, setAmount] = useState(
+    account ? formatKopecks(account.balanceKopecks).replace('.', ',') : ''
+  );
   const [error, setError] = useState('');
+  const saving = useRef(false);
 
-  
-const handleSave = () => {
-  const name = accountName.trim();
-  const kopecks = parseAmountToKopeyks(amount);
+  const closeForm = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/accounts');
+  };
 
-  if (!name) {
-    setError('Введите название счёта');
-    return;
-  }
+  const handleSave = () => {
+    if (saving.current || (editing && !account)) return;
 
-  if (kopecks === null || kopecks < 0) {
-    setError('Введите корректную сумму');
-    return;
-  }
-  
+    const title = accountName.trim();
+    const balanceKopecks = parseAmountToKopeyks(amount);
+    if (!title) {
+      setError('Введите название счета');
+      return;
+    }
+    if (balanceKopecks === null || balanceKopecks < 0) {
+      setError('Введите сумму от 0 с точностью до копеек, например 1250,50');
+      return;
+    }
+    const otherBalances = totalBalanceKopecks - (account?.balanceKopecks ?? 0);
+    if (!Number.isSafeInteger(otherBalances + balanceKopecks)) {
+      setError('Общий баланс слишком велик. Уменьшите сумму');
+      return;
+    }
 
-  setError('');
-
-  addAccount(name, kopecks);
-
-  router.back();
-};
-
-
-  const handleExample = () => {
-                console.log('Отмена');
-                router.back()
-              }
+    saving.current = true;
+    try {
+      if (account) {
+        updateAccount(account.id, { title, subtitle: subtitle.trim(), balanceKopecks });
+      } else {
+        addAccount(title, balanceKopecks);
+      }
+    } catch {
+      saving.current = false;
+      setError('Не удалось сохранить счет. Попробуйте еще раз');
+      return;
+    }
+    closeForm();
+  };
 
   return (
     <SafeAreaView style={styles.safeArea}>
       {/* KeyboardAvoidingView нужен, чтобы клавиатура не перекрывала поля */}
-      <KeyboardAvoidingView 
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'} 
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.container}
       >
         {/* Шапка */}
         <View style={styles.header}>
-          <Text style={styles.screenTitle}>Добавить счет</Text>
+          <Text style={styles.screenTitle} numberOfLines={1} adjustsFontSizeToFit>
+            {editing ? 'Изменить счет' : 'Добавить счет'}
+          </Text>
           <IconButton onPress={openMenu} />
         </View>
 
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+
           {/* Поле Название */}
           <View style={styles.inputGroup}>
             <Text style={styles.label}>Название счета</Text>
-            <AppTextField 
-              placeholder="Введите название" 
+            <AppTextField
+              placeholder="Введите название"
               value={accountName}
               onChangeText={setAccountName}
             />
           </View>
 
+          {editing && (
+            <View style={styles.inputGroup}>
+              <Text style={styles.label}>Подпись</Text>
+              <AppTextField
+                placeholder="Введите подпись"
+                value={subtitle}
+                onChangeText={setSubtitle}
+              />
+            </View>
+          )}
+
           {/* Поле Сумма */}
           <View style={styles.inputGroup}>
             <Text style={styles.label}>Сумма</Text>
-            <AppTextField 
-              placeholder="Введите сумму" 
-              keyboardType="numeric" // Открывает цифровую клавиатуру
+            <AppTextField
+              placeholder="Введите сумму"
+              keyboardType="decimal-pad"
               value={amount}
               onChangeText={setAmount}
             />
           </View>
-          {error !== '' && (
+          {(error || (editing && !account)) && (
             <Text style={{ color: '#BD4E4E', fontSize: 14 }}>
-              {error}
+              {editing && !account ? 'Счет не найден. Вернитесь к списку счетов' : error}
             </Text>
           )}
 
           {/* Кнопки внизу */}
           <View style={styles.actions}>
-            <AppButton 
-              title="СОХРАНИТЬ" 
-              onPress={handleSave} 
+            <AppButton
+              title="СОХРАНИТЬ"
+              onPress={handleSave}
+              disabled={editing && !account}
               // Переопределяем стили текста для AppButton, чтобы он был жирным и большим
               textStyle={{ fontSize: 36, fontWeight: '700', textTransform: 'uppercase' }}
             />
-            
-            <Pressable 
+
+            <Pressable
               style={({ pressed }) => [styles.cancelButton, pressed && { opacity: 0.8 }]}
-              onPress={handleExample}
+              onPress={closeForm}
             >
               <Text style={styles.cancelButtonText}>Отмена</Text>
             </Pressable>
@@ -122,10 +153,11 @@ const styles = StyleSheet.create({
     paddingTop: 35,
     marginBottom: 20,
   },
-  screenTitle: { 
-    fontSize: 28, 
-    color: colors.text, 
-    fontWeight: '400' 
+  screenTitle: {
+    flexShrink: 1,
+    fontSize: 28,
+    color: colors.text,
+    fontWeight: '400'
   },
   scrollContent: {
     paddingHorizontal: 24, // Отступы контента

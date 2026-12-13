@@ -23,7 +23,6 @@ import {
 const mainButtons = [
   { id: 'add-article', label: 'Добавить статью' },
   { id: 'add-operation', label: 'Добавить операцию' },
-  { id: 'menu', label: 'Меню' },
   { id: 'table', label: 'Таблица' },
 ];
 
