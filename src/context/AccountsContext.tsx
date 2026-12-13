@@ -19,7 +19,7 @@ interface AccountsContextType {
     title: string,
     balanceKopecks: number
   ) => string | null;
-  updateAccount: (id: string, changes: Omit<Account, 'id'>) => string | null;
+  updateAccount: (id: string, changes: Omit<Account, 'id'>, expectedBalance?: number) => string | null;
   totalBalanceKopecks: number;
 }
 
@@ -41,7 +41,8 @@ export const AccountsProvider: React.FC<{
   const { accounts, saveAccount } = useOperations();
   const addAccount = (title: string, balanceKopecks: number) =>
     saveAccount({ title: title.trim(), subtitle: 'Основной счет', balanceKopecks });
-  const updateAccount = (id: string, changes: Omit<Account, 'id'>) => saveAccount(changes, id);
+  const updateAccount = (id: string, changes: Omit<Account, 'id'>, expectedBalance?: number) =>
+    saveAccount(changes, id, expectedBalance);
   const totalBalanceKopecks = accountTotal(accounts);
 
   return (

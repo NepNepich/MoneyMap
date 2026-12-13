@@ -6,7 +6,7 @@ import { IconButton } from '../components/ui/IconButton';
 import { useMenu } from '../context/MenuContext';
 import { useOperations } from '../context/OperationsContext';
 import { datasets, exportData, type Dataset, type Format } from '../utils/dataExport';
-import { canShare, saveExport } from '../utils/transferFiles';
+import { saveExport } from '../utils/transferFiles';
 import { FileProblem } from '../utils/statement';
 import { SelectModal } from '../components/ui/SelectModal';
 import { useRouter } from 'expo-router';
@@ -36,15 +36,15 @@ export const ExportScreen: React.FC = () => {
   const lock = useRef(false);
   const close = () => setDialog('');
   const open = (id: string) => { setMessage(''); setDialog(id); };
-  async function generate(share = false) {
+  async function generate() {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
     setMessage('');
     try {
-      if (!share) await new Promise(resolve => setTimeout(resolve, 32));
+      await new Promise(resolve => setTimeout(resolve, 32));
       const data = exportData(state, year, kind, format, planId);
-      const result = await saveExport(data, share);
+      const result = await saveExport(data);
       setMessage(result + '\n' + data.name);
     } catch (e) {
       setMessage(e instanceof FileProblem ? e.message : 'Не удалось создать файл. Проверьте свободное место и доступ к папке');
@@ -89,12 +89,9 @@ export const ExportScreen: React.FC = () => {
           <Text style={styles.hint}>{format === 'CSV' ? 'UTF-8 · разделитель «;» · даты ГГГГ-ММ-ДД'
             : kind === 'plan' ? 'Операции выбранного плана с учетом повторений'
             : kind === 'facts' ? 'Операции, финансовая таблица и итоги года' : 'Помесячная таблица и итоги года'}</Text>
-          <Pressable disabled={busy} style={styles.exportButton} onPress={() => generate()}>
+          <Pressable disabled={busy} style={styles.exportButton} onPress={generate}>
             <Text style={styles.exportButtonText}>{busy ? 'Подготовка файла…' : 'Экспортировать'}</Text>
           </Pressable>
-          {canShare && <Pressable disabled={busy} style={styles.exportButton} onPress={() => generate(true)}>
-            <Text style={styles.exportButtonText}>Поделиться</Text>
-          </Pressable>}
           {!!message && <Text accessibilityRole="alert" style={styles.hint}>{message}</Text>}
         </ScrollView>
       </SafeAreaView>

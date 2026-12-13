@@ -1,6 +1,7 @@
 
 import React, { useMemo, useState } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, StyleSheet, Text } from 'react-native';
+import { localDateKey, parseDate } from '../utils/schedule';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { TopPanel } from '../components/ui/TopPanel';
@@ -14,20 +15,14 @@ import { tablePeriods, tableCells, planSummary } from '../utils/table';
 export const TableScreen: React.FC = () => {
   const { openMenu } = useMenu();
 
-  // Дата
-  const [selectedDate, setSelectedDate] = useState(
-    () => new Date()
-  );
-
-  // Вид таблицы
-  const [viewType, setViewType] = useState<
-    'Неделя' | 'Месяц' | 'Квартал' | 'Год'
-  >('Месяц');
+  const [error, setError] = useState('');
+  const { preferences, savePreferences, activePlanId, articles, operations, schedules } = useOperations();
+  const { viewType, startDate } = preferences;
+  const selectedDate = useMemo(() => parseDate(startDate) ?? new Date(), [startDate]);
 
   // Факт / План
   const [isFact, setIsFact] = useState(true);
 
-  const { activePlanId, articles, operations, schedules } = useOperations();
   const showAdjustments = isFact && operations.some(op => op.type === 'adjustment');
   const rows = useMemo(() => getTableRows(articles, showAdjustments), [articles, showAdjustments]);
   const columns = useMemo(() => tablePeriods(selectedDate, viewType), [selectedDate, viewType]);
@@ -47,11 +42,12 @@ export const TableScreen: React.FC = () => {
           viewType={viewType}
           forecast={planSummary(rows, cells[0])}
           onMenuPress={openMenu}
-          onDateChange={setSelectedDate}
-          onViewChange={setViewType}
+          onDateChange={date => setError(savePreferences({ startDate: localDateKey(date) }) ?? '')}
+          onViewChange={value => setError(savePreferences({ viewType: value }) ?? '')}
           onIsFactChange={setIsFact}
         />
 
+        {!!error && <Text accessibilityRole="alert" style={{ color: '#BD4E4E', padding: 8 }}>{error}</Text>}
         <TableGrid
           rows={rows}
           columns={columns}

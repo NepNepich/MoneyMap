@@ -1,11 +1,13 @@
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   Pressable,
   Image,
+  ScrollView,
+  BackHandler,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 
@@ -18,7 +20,7 @@ import { CalendarModal } from './CalendarModal';
 import { ViewTypeModal } from './ViewTypeModal';
 import { mainPlanId } from '../../utils/finance';
 import type { planSummary } from '../../utils/table';
-import { SelectModal } from './SelectModal';
+import { FormModal } from './FormModal';
 import { ConfirmModal } from './ConfirmModal';
 import { AddPlanModal } from './AddPlanModal';
 
@@ -53,10 +55,18 @@ export const TopPanel: React.FC<TopPanelProps> = ({
   const { totalBalanceKopecks } = useAccounts();
   const { articles, operations, plans, activePlanId, getPlan, selectPlan, savePlan, deletePlan } = useOperations();
   const active = getPlan(activePlanId);
-  const [dialog, setDialog] = useState<'list' | 'create' | 'rename' | 'delete' | null>(null);
+  const [dialog, setDialog] = useState<'list' | 'manage' | 'create' | 'rename' | 'delete' | null>(null);
   const [error, setError] = useState('');
   const close = () => setDialog(null);
-  const openPlans = () => { setError(''); setDialog('list'); };
+  const [anchor, setAnchor] = useState({ top: 0, left: 0, width: 0 });
+  useEffect(() => {
+    if (dialog !== 'list') return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      setDialog(null);
+      return true;
+    });
+    return () => back.remove();
+  }, [dialog]);
   const summary = (type: 'credit' | 'deposit') => {
     const total = articleBalance(type, articles, operations, activePlanId, isFact);
     return typeof total === 'number' ? formatAccountBalance(total) : total;
@@ -134,7 +144,12 @@ export const TopPanel: React.FC<TopPanelProps> = ({
         </View>
 
         {/* ВТОРОЙ РЯД */}
-        <View style={[styles.filtersRow, { zIndex: 10 }]}>
+        <View
+          style={styles.filtersRow}
+          onLayout={({ nativeEvent: { layout } }) => {
+            setAnchor({ top: layout.y + layout.height, left: layout.x, width: layout.width });
+          }}
+        >
           <View style={styles.planWrapper}>
 
             {/* КНОПКА ВЫБРАННОГО ПЛАНА */}
@@ -144,7 +159,11 @@ export const TopPanel: React.FC<TopPanelProps> = ({
                 { width: '100%' },
                 dialog === 'list' && styles.buttonWideActive,
               ]}
-              onPress={openPlans}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: dialog === 'list' }}
+              accessibilityHint="Удерживайте для управления выбранным планом"
+              onLongPress={active ? () => setDialog('manage') : undefined}
+              onPress={() => { setError(''); setDialog(dialog === 'list' ? null : 'list'); }}
             >
               <View style={styles.buttonContent}>
                 <Image
@@ -190,7 +209,7 @@ export const TopPanel: React.FC<TopPanelProps> = ({
         <View style={styles.cardsRow}>
           {cards.map(([label, amount]) => (
             <View key={label} style={styles.card}>
-              <Text style={styles.cardLabel}>{label}</Text>
+              <Text style={styles.cardLabel} numberOfLines={1} adjustsFontSizeToFit>{label}</Text>
               <Text style={styles.cardValue} numberOfLines={1} adjustsFontSizeToFit>{amount}</Text>
             </View>
           ))}
@@ -215,26 +234,52 @@ export const TopPanel: React.FC<TopPanelProps> = ({
         onSelect={onViewChange}
       />
 
-      <SelectModal visible={dialog === 'list'} title="Финансовые планы"
-        items={plans} selectedKey={activePlanId} getKey={plan => plan.id} getLabel={plan => plan.name}
-        onClose={close} error={error}
-        onSelect={plan => setError(selectPlan(plan.id) ?? '')}
-        create={{ label: 'Создать план', onPress: () => setDialog('create') }}
-        footer={active && (
-          <>
-            <View style={styles.divider} />
-            <Text style={styles.planItemText}>Выбран план «{active.name}»</Text>
-            <Pressable style={styles.createPlanButton} onPress={() => setDialog('rename')}>
-              <Text style={styles.createPlanText}>Переименовать</Text>
-            </Pressable>
-            {active.id !== mainPlanId && (
-              <Pressable style={styles.createPlanButton} onPress={() => setDialog('delete')}>
-                <Text style={[styles.createPlanText, { color: '#BD4E4E' }]}>Удалить план</Text>
+      {/* Список поверх таблицы, чтобы вся его высота принимала нажатия. */}
+      {dialog === 'list' && (
+        <View style={styles.planOverlay}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Закрыть список планов" />
+          <View pointerEvents="box-none" style={[styles.planBounds, anchor]}>
+            <View style={styles.dropdownContainer}>
+              <ScrollView style={styles.plansScroll} showsVerticalScrollIndicator={false}>
+                {plans.map(plan => (
+                  <Pressable
+                    key={plan.id}
+                    style={styles.planItem}
+                    onPress={() => {
+                      const problem = selectPlan(plan.id);
+                      if (problem) {
+                        setError(problem);
+                        return;
+                      }
+                      onIsFactChange(false);
+                      close();
+                    }}
+                  >
+                    <Text style={styles.planItemText} numberOfLines={1}>{plan.name}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+              {!!error && <Text accessibilityRole="alert" style={styles.planError}>{error}</Text>}
+              <View style={styles.divider} />
+              <Pressable style={styles.createPlanButton} onPress={() => setDialog('create')}>
+                <Text style={styles.createPlanText}>Создать план</Text>
               </Pressable>
-            )}
-          </>
-        )}
-      />
+            </View>
+          </View>
+        </View>
+      )}
+      {dialog === 'manage' && active && (
+        <FormModal title={active.name} onClose={close} cancelText="Закрыть">
+          <Pressable style={styles.createPlanButton} onPress={() => setDialog('rename')}>
+            <Text style={styles.createPlanText}>Переименовать</Text>
+          </Pressable>
+          {active.id !== mainPlanId && (
+            <Pressable style={styles.createPlanButton} onPress={() => setDialog('delete')}>
+              <Text style={[styles.createPlanText, { color: '#BD4E4E' }]}>Удалить план</Text>
+            </Pressable>
+          )}
+        </FormModal>
+      )}
       <AddPlanModal visible={dialog === 'create' || dialog === 'rename'} onClose={close}
         initialName={dialog === 'rename' ? active?.name : undefined}
         onSave={name => {
@@ -302,14 +347,14 @@ const styles = StyleSheet.create({
   },
 
   buttonNarrowRight: {
-    width: '35%',
+    flex: 1,
     backgroundColor: 'rgba(255, 255, 255, 0.2)',
     borderRadius: 16,
     height: 71,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: 8,
   },
 
   buttonContent: {
@@ -342,10 +387,52 @@ const styles = StyleSheet.create({
     zIndex: 100,
   },
 
-  planItemText: {
-    fontSize: 15,
-    fontWeight: '500',
+  planOverlay: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 100,
+  },
+
+  planBounds: {
+    position: 'absolute',
+    bottom: 0,
+  },
+
+  planError: {
+    color: '#FFFFFF',
+    paddingVertical: 6,
+  },
+
+  dropdownContainer: {
+    position: 'absolute',
+    width: '65%',
+    maxHeight: '100%',
+    backgroundColor: '#4A9A7E',
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    padding: 12,
+    paddingTop: 8,
+    zIndex: 999,
+    elevation: 10,
+  },
+
+  plansScroll: {
+    maxHeight: 280,
+    flexShrink: 1,
+  },
+
+  planItem: {
+    width: '100%',
+    height: 60,
+    backgroundColor: '#E5F0ED',
+    borderRadius: 16,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
     marginBottom: 8,
+  },
+
+  planItemText: {
+    fontSize: 20,
+    fontWeight: '500',
     color: '#116F63',
   },
 

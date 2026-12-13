@@ -45,6 +45,7 @@ export const AddCategoryScreen: React.FC = () => {
   const [isCalendarVisible, setIsCalendarVisible] = useState(false);
   const [error, setError] = useState('');
   const saving = useRef(false);
+  const [validAmount, setValidAmount] = useState(true);
 
   const handleCancel = () => {
     if (router.canGoBack()) router.back();
@@ -54,6 +55,7 @@ export const AddCategoryScreen: React.FC = () => {
   const selectTab = (tab: TabType) => {
     if (editing || activeTab === tab) return;
     setActiveTab(tab);
+    setValidAmount(true);
     setError('');
     setAmount('');
     setPercent('');
@@ -62,6 +64,7 @@ export const AddCategoryScreen: React.FC = () => {
 
   const handleSave = () => {
     if (saving.current || (editing && !article)) return;
+    if (!validAmount) return setError('Проверьте начальную сумму');
     const data = parseArticle({
       type: activeTab === 'category' ? category : activeTab,
       name, amount, percent, date,
@@ -172,7 +175,8 @@ export const AddCategoryScreen: React.FC = () => {
               </View>
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>Начальная сумма</Text>
-                <MoneyInput placeholder="Введите сумму" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} />
+                <MoneyInput placeholder="Введите сумму" keyboardType="decimal-pad" value={amount}
+                  onValidityChange={setValidAmount} onChangeText={text => { setAmount(text); setError(''); }} />
               </View>
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>Ставка, %</Text>
@@ -189,7 +193,8 @@ export const AddCategoryScreen: React.FC = () => {
               </View>
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>Начальный долг</Text>
-                <MoneyInput placeholder="Введите сумму долга" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} />
+                <MoneyInput placeholder="Введите сумму долга" keyboardType="decimal-pad" value={amount}
+                  onValidityChange={setValidAmount} onChangeText={text => { setAmount(text); setError(''); }} />
               </View>
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>Ставка, %</Text>

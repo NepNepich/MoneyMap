@@ -92,7 +92,7 @@ function Recurrence({ value, startDate, onClose, onSave }: RecurrenceModalProps)
     >
       <Pressable style={styles.inputPressable} onPress={() => setPicker('mode')}>
         <Text style={styles.inputText}>{modeLabel(mode)}</Text>
-        <Image source={iconChevronDown} style={styles.icon} />
+        <Image source={iconChevronDown} style={local.chevron} resizeMode="contain" />
       </Pressable>
       {(mode === 'monthly' || mode === 'yearly' || (mode === 'custom' && (unit === 'monthly' || unit === 'yearly'))) && (
         <Text style={styles.inputLabel}>Если выбранной даты нет в месяце, повторение пропускается.</Text>
@@ -118,7 +118,7 @@ function Recurrence({ value, startDate, onClose, onSave }: RecurrenceModalProps)
             </View>
             <Pressable style={[styles.inputPressable, local.counter]} onPress={() => setPicker('unit')}>
               <Text style={styles.inputText}>{units[unit]}</Text>
-              <Image source={iconChevronDown} style={styles.icon} />
+              <Image source={iconChevronDown} style={local.chevron} resizeMode="contain" />
             </Pressable>
           </View>
           {(weekly || unit === 'monthly') && (
@@ -163,6 +163,7 @@ function Recurrence({ value, startDate, onClose, onSave }: RecurrenceModalProps)
 }
 
 const local = StyleSheet.create({
+  chevron: { width: 12, height: 12 },
   row: { flexDirection: 'row', gap: 6, marginBottom: 12 },
   counter: { flex: 1, height: 42, marginBottom: 0 },
   value: { flex: 1, minWidth: 0, width: 0, textAlign: 'center', color: '#000000', fontSize: 14, paddingVertical: 0 },

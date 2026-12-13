@@ -4,7 +4,8 @@ import type { Operation, Schedule } from './finance';
 import { periodTotal } from './operationTotals';
 import { localDateKey } from './schedule';
 
-export type TableView = 'Неделя' | 'Месяц' | 'Квартал' | 'Год';
+export const tableViews = ['Неделя', 'Месяц', 'Квартал', 'Год'] as const;
+export type TableView = typeof tableViews[number];
 const shortMonths = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 const months = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 const quarters = ['I кв', 'II кв', 'III кв', 'IV кв'];

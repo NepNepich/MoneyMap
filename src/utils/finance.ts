@@ -7,6 +7,7 @@ import { localDateKey, parseDate } from './schedule';
 import { formatKopecks, parseAmountToKopeyks } from './money';
 import { compareBalances, staleBalances, type ReconciliationInput } from './reconciliation';
 import { checkImport, maxRows, type Mapped } from './statement';
+import { tableViews, type TableView } from './table';
 
 export type ActualType = ArticleType;
 export type OperationKind =
@@ -90,7 +91,10 @@ type Adjustment = {
 export type Operation = (NewOperation | Adjustment) & { id: string; occurrenceId?: string; importId?: string };
 export type Schedule = ActualOperation & { id: string; confirmed: string[]; originId?: string };
 
+type Preferences = { startDate?: string; viewType: TableView };
+
 export interface Snapshot {
+  preferences: Preferences;
   accountRevision: number;
   plans: FinancialPlan[];
   activePlanId: string;
@@ -129,19 +133,34 @@ function restore(value: string) {
   if (!Number.isSafeInteger(state.accountRevision) || state.accountRevision < 0) throw invalid;
   if (version !== 1 || !Number.isSafeInteger(nextId) || nextId < 1 ||
       ![state.accounts, state.articles, state.operations, state.schedules, state.plans].every(Array.isArray) ||
-      !safeBalances(state.accounts) || !state.plans.some(p => p.id === state.activePlanId)) throw invalid;
+      !safeBalances(state.accounts)) throw invalid;
+  // Отсутствие настроек в ранних снимках не должно блокировать финансовую историю.
+  const prefs = state.preferences;
+  state.preferences = {
+    viewType: tableViews.includes(prefs?.viewType) ? prefs.viewType : 'Месяц',
+    ...(typeof prefs?.startDate === 'string' && !scheduleError(prefs.startDate) ? { startDate: prefs.startDate } : {}),
+  };
+  if (!state.plans.some(p => p.id === mainPlanId)) state.plans.unshift({ id: mainPlanId, name: 'Основной план' });
+  if (!state.plans.some(p => p.id === state.activePlanId)) state.activePlanId = mainPlanId;
   const ids = new Set<string>();
   for (const list of [state.accounts, state.articles, state.operations, state.schedules, state.plans]) {
     for (const item of list) {
       const generated = /^(?:account|article|operation|series|plan)-(\d+)$/.exec(item.id);
-      if (!item.id || ids.has(item.id) || (generated && Number(generated[1]) >= nextId)) throw invalid;
+      if (typeof item.id !== 'string' || !item.id || ids.has(item.id) || (generated && Number(generated[1]) >= nextId)) throw invalid;
       ids.add(item.id);
     }
   }
   const articles = new Map(state.articles.map(a => [a.id, a]));
+  const accountIds = new Set(state.accounts.map(a => a.id));
+  const planIds = new Set(state.plans.map(p => p.id));
+  const requiredText = (value: string) => typeof value === 'string' && value.trim().length > 0;
+  if (state.accounts.some(a => !requiredText(a.title) || typeof a.subtitle !== 'string') ||
+      state.plans.some(p => !requiredText(p.name)) ||
+      state.articles.some(a => !requiredText(a.name) || !['income','expense','credit','deposit'].includes(a.type))) throw invalid;
   const corrections = new Set<string>();
   const imported = new Set<string>();
   for (const op of [...state.operations, ...state.schedules]) {
+    if (typeof op.comment !== 'string') throw invalid;
     if ('importId' in op && op.importId) {
       if (!op.isFact || typeof op.importId !== 'string' || imported.has(op.importId)) throw invalid;
       imported.add(op.importId);
@@ -153,7 +172,7 @@ function restore(value: string) {
       if (op.isFact !== true || op.planId !== undefined || op.action !== undefined || op.recurrence || op.notifications ||
           !batch || Number(batch[1]) >= state.accountRevision || !op.comment ||
           op.articleId !== 'adjustments' || corrections.has(key) || scheduleError(op.date) ||
-          !state.accounts.some(a => a.id === op.accountId) || !delta ||
+          !accountIds.has(op.accountId) || !delta ||
           ![op.beforeKopecks, op.afterKopecks, delta].every(Number.isSafeInteger) ||
           parseAmountToKopeyks(op.amount) !== delta) throw invalid;
       corrections.add(key);
@@ -163,11 +182,12 @@ function restore(value: string) {
     if (!article || checkKind(op, article) || scheduleError(op.date, op.recurrence, op.notifications) ||
         (parseAmountToKopeyks(op.amount) ?? 0) <= 0) throw invalid;
     if (op.isFact === true) {
-      if (op.planId !== undefined || !state.accounts.some(a => a.id === op.accountId)) throw invalid;
-    } else if (op.isFact !== false || op.accountId !== undefined || !state.plans.some(p => p.id === op.planId)) throw invalid;
+      if (op.planId !== undefined || !accountIds.has(op.accountId)) throw invalid;
+    } else if (op.isFact !== false || op.accountId !== undefined || !planIds.has(op.planId)) throw invalid;
   }
   for (const series of state.schedules) {
-    if (!series.isFact || !repeats(series.recurrence) || !Array.isArray(series.confirmed)) throw invalid;
+    if (!series.isFact || !repeats(series.recurrence) || !Array.isArray(series.confirmed) ||
+        series.confirmed.some(date => scheduleError(date))) throw invalid;
   }
   for (const article of state.articles) {
     if ((article.type === 'credit' || article.type === 'deposit') &&
@@ -182,6 +202,7 @@ export function createFinance(initialArticles: Article[], storage?: FinanceStora
   const raw = storage?.read();
   const saved = raw == null ? undefined : restore(raw);
   let state: Snapshot = saved?.state ?? {
+    preferences: { viewType: 'Месяц' },
     accountRevision: 0, accounts: [], operations: [], schedules: [], articles: initialArticles,
     plans: [{ id: mainPlanId, name: 'Основной план' }], activePlanId: mainPlanId,
   };
@@ -204,6 +225,16 @@ export function createFinance(initialArticles: Article[], storage?: FinanceStora
   }
 
   const getPlan = (id: string) => state.plans.find(plan => plan.id === id);
+
+  function savePreferences(changes: Partial<Preferences>) {
+    const preferences = { ...state.preferences, ...changes };
+    if (!tableViews.includes(preferences.viewType)) return 'Выберите вид таблицы';
+    if (preferences.startDate !== undefined &&
+        (typeof preferences.startDate !== 'string' || scheduleError(preferences.startDate))) {
+      return 'Проверьте дату начала периода';
+    }
+    return commit({ preferences });
+  }
 
   function selectPlan(id: string) {
     if (!getPlan(id)) return missingPlan;
@@ -236,9 +267,13 @@ export function createFinance(initialArticles: Article[], storage?: FinanceStora
     });
   }
 
-  function saveAccount(changes: Omit<Account, 'id'>, id?: string) {
+  function saveAccount(changes: Omit<Account, 'id'>, id?: string, expectedBalance?: number) {
     if (!changes.title.trim()) return 'Введите название счета';
-    if (id !== undefined && !state.accounts.some(account => account.id === id)) return 'Счет не найден';
+    const current = state.accounts.find(account => account.id === id);
+    if (id !== undefined && !current) return 'Счет не найден';
+    if (expectedBalance !== undefined && current?.balanceKopecks !== expectedBalance) {
+      return 'Остаток изменился. Откройте счет заново и проверьте сумму';
+    }
     const account = { ...changes, id: id ?? `account-${nextId++}` };
     const accounts = id === undefined ? [...state.accounts, account]
       : state.accounts.map(item => item.id === id ? account : item);
@@ -493,7 +528,7 @@ export function createFinance(initialArticles: Article[], storage?: FinanceStora
       return () => { listeners.delete(notify); };
     },
     updateSchedule, deleteSchedule, confirmOccurrence,
-    getPlan, selectPlan, savePlan, deletePlan,
+    getPlan, selectPlan, savePlan, deletePlan, savePreferences,
     saveAccount, reconcileAccounts, importOperations, saveArticle, deleteArticle, addOperation, updateOperation, deleteOperation,
   };
 }

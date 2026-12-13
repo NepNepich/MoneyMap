@@ -10,7 +10,7 @@ export interface SelectModalProps<T> {
   selectedKey?: string;
   getKey: (item: T) => string;
   getLabel: (item: T) => string;
-  onSelect: (item: T) => void;
+  onSelect: (item: T) => void | false;
   onClose: () => void;
   emptyText?: string;
   footer?: React.ReactNode;
@@ -41,7 +41,7 @@ export function SelectModal<T>({ visible, title, items, selectedKey, getKey, get
               accessibilityRole="radio"
               accessibilityState={{ checked: selected }}
               style={[styles.item, selected && styles.selected]}
-              onPress={() => { onSelect(item); onClose(); }}
+              onPress={() => { if (onSelect(item) !== false) onClose(); }}
             >
               <Text style={styles.label}>{getLabel(item)}</Text>
             </Pressable>

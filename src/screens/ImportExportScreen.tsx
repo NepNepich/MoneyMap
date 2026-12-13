@@ -27,7 +27,7 @@ export const ImportExportScreen: React.FC = () => {
         
         {/* Шапка */}
         <View style={styles.header}>
-          <Text style={styles.title}>Импорт / Экспорт</Text>
+          <Text style={styles.title} numberOfLines={1} adjustsFontSizeToFit>Импорт / Экспорт</Text>
           <IconButton onPress={openMenu} />
         </View>
 
@@ -85,6 +85,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   title: {
+    flexShrink: 1,
     fontSize: 24,
     fontWeight: '600',
     color: '#116F63', // Темно-зеленый цвет текста (из Figma)

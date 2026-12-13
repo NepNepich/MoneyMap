@@ -19,7 +19,7 @@ export const TabButton: React.FC<TabButtonProps> = ({ iconSource, label, isSelec
       ]}
     >
       <Image source={iconSource} style={styles.icon} resizeMode="contain" />
-      <Text style={styles.label}>{label}</Text>
+      <Text style={styles.label} adjustsFontSizeToFit numberOfLines={1}>{label}</Text>
     </Pressable>
   );
 };
@@ -27,6 +27,7 @@ export const TabButton: React.FC<TabButtonProps> = ({ iconSource, label, isSelec
 const styles = StyleSheet.create({
   button: {
     width: 100,
+    flexShrink: 1,
     height: 70,
     borderRadius: 16,
     backgroundColor: '#E5F0ED',

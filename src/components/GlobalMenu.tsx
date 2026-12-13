@@ -7,6 +7,7 @@ const routes = {
     table: '/',
     home: '/home',
     balance: '/reconciliation',
+    settings: '/settings',
     export: '/import-export'
 } as const;
 
@@ -20,8 +21,6 @@ export const GlobalMenu = () => {
         if (route) {
             router.navigate(route)
         }
-        console.log(`Глобальный переход в: ${id}`);
-        closeMenu();
     };
     return (
         <SidebarMenu 

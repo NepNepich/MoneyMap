@@ -18,6 +18,8 @@ export const AddAccountScreen: React.FC = () => {
   const { accounts, addAccount, updateAccount } = useAccounts();
   const account = accounts.find(({ id }) => id === accountId);
   const editing = accountId !== undefined;
+  const [originalBalance] = useState(account?.balanceKopecks);
+  const [validAmount, setValidAmount] = useState(true);
   const [accountName, setAccountName] = useState(account?.title ?? '');
   const [subtitle, setSubtitle] = useState(account?.subtitle ?? '');
   const [amount, setAmount] = useState(
@@ -40,14 +42,14 @@ export const AddAccountScreen: React.FC = () => {
       setError('Введите название счета');
       return;
     }
-    if (balanceKopecks === null || (balanceKopecks < 0 && balanceKopecks !== account?.balanceKopecks)) {
+    if (!validAmount || balanceKopecks === null || (balanceKopecks < 0 && balanceKopecks !== account?.balanceKopecks)) {
       setError('Введите сумму от 0 с точностью до копеек, например 1250,50');
       return;
     }
     saving.current = true;
     try {
       const problem = account
-        ? updateAccount(account.id, { title, subtitle: subtitle.trim(), balanceKopecks })
+        ? updateAccount(account.id, { title, subtitle: subtitle.trim(), balanceKopecks }, originalBalance)
         : addAccount(title, balanceKopecks);
       if (problem) {
         setError(problem);
@@ -107,7 +109,8 @@ export const AddAccountScreen: React.FC = () => {
               placeholder="Введите сумму"
               keyboardType="decimal-pad"
               value={amount}
-              onChangeText={setAmount}
+              onValidityChange={setValidAmount}
+              onChangeText={text => { setAmount(text); setError(''); }}
             />
           </View>
           {(error || (editing && !account)) && (

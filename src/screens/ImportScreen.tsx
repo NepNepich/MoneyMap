@@ -17,11 +17,13 @@ const iconUpload = require('../assets/icon-import.png');
 const iconChevronDown = require('../assets/icon-chevron-down.png');
 const iconArrowLeft = require('../assets/icon-arrow-left.png');
 
+const banks = ['Сбербанк', 'Альфа-Банк', 'Т-Банк'];
+
 export const ImportScreen: React.FC = () => {
   const { openMenu } = useMenu();
   const router = useRouter();
   const { accounts, articles, operations, accountRevision, importOperations } = useOperations();
-  const [bank, setBank] = useState(source);
+  const [bank, setBank] = useState(banks[0]);
   const [bankOpen, setBankOpen] = useState(false);
   const [filename, setFilename] = useState('');
   const [rows, setRows] = useState<Mapped[]>([]);
@@ -51,7 +53,7 @@ export const ImportScreen: React.FC = () => {
       if (!file) return;
       setBusy('Чтение выписки…');
       await new Promise(resolve => setTimeout(resolve, 32));
-      const parsed = parseStatement(bank.id, file.name, file.bytes);
+      const parsed = parseStatement(source.id, file.name, file.bytes);
       const mapped = parsed.map(row => ({
         ...row, accountId: '',
         articleId: articles.find(a => a.type === row.type && a.name === row.category)?.id ?? '',
@@ -116,7 +118,7 @@ export const ImportScreen: React.FC = () => {
           initialNumToRender={8} windowSize={5} showsVerticalScrollIndicator={false}
           ListHeaderComponent={rows.length ? (
             <View style={styles.card}>
-              <Text style={styles.label} numberOfLines={2}>{filename}</Text>
+              <Text style={styles.label} numberOfLines={2}>{bank} · {filename}</Text>
               <Text>Найдено {rows.length} · Готово {ready.length} · Ошибок {errors}</Text>
               <Text>Дубликатов {duplicates} · Возможных совпадений {checked.filter(i => i.possible && !i.error).length}</Text>
               <Text style={styles.note}>Счет назначается всем строкам с одной меткой счета. Проверьте назначения перед импортом.</Text>
@@ -127,10 +129,10 @@ export const ImportScreen: React.FC = () => {
             </View>
           ) : (
             <>
-              <Text style={styles.sectionTitle}>Банк или формат</Text>
-              <Pressable style={styles.bankSelector} onPress={() => setBankOpen(true)}>
-                <Text style={styles.bankText}>{bank.name}</Text>
-                <Image source={iconChevronDown} style={styles.chevronIcon} />
+              <Text style={styles.sectionTitle}>Банк</Text>
+              <Pressable disabled={!!busy} style={styles.bankSelector} onPress={() => setBankOpen(true)}>
+                <Text style={styles.bankText} numberOfLines={1} adjustsFontSizeToFit>{bank}</Text>
+                <Image source={iconChevronDown} style={styles.chevronIcon} resizeMode="contain" />
               </Pressable>
               <Text style={styles.sectionTitle}>Банковская выписка</Text>
               <Pressable style={styles.uploadArea} disabled={!!busy} onPress={pick}>
@@ -138,12 +140,6 @@ export const ImportScreen: React.FC = () => {
                 <Text style={styles.uploadText}>Выберите файл выписки</Text>
                 <Text style={styles.uploadSubtext}>CSV · UTF-8 · до 2 МБ и 5 000 строк</Text>
               </Pressable>
-              <View style={styles.card}>
-                <Text style={styles.label}>Заголовки CSV</Text>
-                <Text selectable>Дата;Сумма;Тип;Валюта;Описание</Text>
-                <Text style={styles.note}>Дата в формате ДД.ММ.ГГГГ или ГГГГ-ММ-ДД. Тип — Доход или Расход. Валюта — RUB. Допустимы разделители «;», запятая и табуляция.</Text>
-                <Text style={styles.note}>Дополнительно — ID, Источник, Счет и Категория. ID должен быть уникален для источника. Указывайте одну и ту же метку источника при повторной загрузке. Для разных счетов задайте разные метки в столбце «Счет».</Text>
-              </View>
             </>
           )}
           renderItem={({ item }) => {
@@ -166,11 +162,13 @@ export const ImportScreen: React.FC = () => {
                   <Text style={blocked || possible ? styles.alert : styles.link}>{blocked || (possible ? 'Возможный дубликат · проверьте вручную' : 'Готова к импорту')}</Text>
                 </Pressable>
                 {!issue && !duplicate && <>
-                  <Pressable onPress={() => setAccountGroup(row)}>
-                    <Text style={styles.link}>Счет {row.account} → {names.get(row.accountId) ?? 'Выбрать'}</Text>
+                  <Pressable style={styles.mapping} onPress={() => setAccountGroup(row)}>
+                    <Text style={[styles.link, styles.mappingText]}>Счет {row.account} · {names.get(row.accountId) ?? 'Выбрать'}</Text>
+                    <Image source={iconChevronDown} style={styles.chevronIcon} resizeMode="contain" />
                   </Pressable>
-                  <Pressable onPress={() => setCategory(row)}>
-                    <Text style={styles.link}>Категория → {labels.get(row.articleId) ?? 'Выбрать'}</Text>
+                  <Pressable style={styles.mapping} onPress={() => setCategory(row)}>
+                    <Text style={[styles.link, styles.mappingText]}>Категория · {labels.get(row.articleId) ?? 'Выбрать'}</Text>
+                    <Image source={iconChevronDown} style={styles.chevronIcon} resizeMode="contain" />
                   </Pressable>
                 </>}
               </View>
@@ -184,8 +182,8 @@ export const ImportScreen: React.FC = () => {
           </Pressable>
           <Pressable onPress={reset}><Text style={styles.cancel}>Отмена</Text></Pressable>
         </>}
-        <SelectModal visible={bankOpen} title="Банк или формат" items={[source]} selectedKey={bank.id}
-          getKey={b => b.id} getLabel={b => b.name} onSelect={setBank} onClose={() => setBankOpen(false)} />
+        <SelectModal visible={bankOpen} title="Банк" items={banks} selectedKey={bank}
+          getKey={String} getLabel={String} onSelect={setBank} onClose={() => setBankOpen(false)} />
         <SelectModal visible={accountGroup !== null} title="Счет для группы операций" items={accounts}
           getKey={a => a.id} getLabel={a => a.title} onClose={() => setAccountGroup(null)}
           create={{ label: 'Добавить счет', onPress: () => router.push('/add-account') }}
@@ -252,12 +250,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     marginBottom: 12, // Отступ для списка
   },
-  bankText: { fontSize: 20, fontWeight: '500', color: '#116F63' },
+  bankText: { flexShrink: 1, fontSize: 20, fontWeight: '500', color: '#116F63' },
   chevronIcon: { width: 24, height: 24 },
 
   card: { padding: 14, marginBottom: 12, borderRadius: 16, backgroundColor: '#FFFFFF', gap: 5 },
   note: { color: '#414A48', lineHeight: 20 },
   label: { fontSize: 16, fontWeight: '600', color: '#116F63', paddingVertical: 4 },
+  mapping: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  mappingText: { flex: 1 },
   link: { fontSize: 15, fontWeight: '500', color: '#116F63', paddingVertical: 8 },
   alert: { color: '#BD4E4E', paddingVertical: 8 },
   cancel: { color: '#FFF', fontSize: 16, padding: 12, textAlign: 'center' },

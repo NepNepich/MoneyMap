@@ -1,6 +1,6 @@
 
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, Image } from 'react-native';
+import { View, Text, StyleSheet, Image, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 
@@ -52,7 +52,7 @@ export const HomeScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <View style={styles.container}>
+      <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
 
         {/* ШАПКА */}
         <View style={styles.header}>
@@ -88,7 +88,7 @@ export const HomeScreen: React.FC = () => {
           ))}
         </View>
 
-      </View>
+      </ScrollView>
 
       {/* МОДАЛЬНОЕ ОКНО ДОБАВЛЕНИЯ ОПЕРАЦИИ */}
       <AddOperationModal
@@ -108,7 +108,8 @@ const styles = StyleSheet.create({
   },
 
   container: {
-    flex: 1,
+    flexGrow: 1,
+    paddingBottom: 24,
     paddingHorizontal: 28,
     alignItems: 'center',
   },

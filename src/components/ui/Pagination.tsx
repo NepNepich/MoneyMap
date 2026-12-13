@@ -25,7 +25,7 @@ export const Pagination: React.FC<PaginationProps> = ({ total, activeIndex, onDo
 };
 
 const styles = StyleSheet.create({
-  container: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
+  container: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 8 },
   dot: { width: 12, height: 12, borderRadius: 6 },
   activeDot: { backgroundColor: '#12A58B' },
   inactiveDot: { backgroundColor: '#F6F8FC' },

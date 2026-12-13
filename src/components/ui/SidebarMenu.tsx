@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet, Pressable, Modal } from 'react-native';
+import { View, Text, StyleSheet, Pressable, Modal, ScrollView } from 'react-native';
 import { colors } from '../../theme/tokens';
 
 interface SidebarMenuProps {
@@ -40,7 +40,7 @@ export const SidebarMenu: React.FC<SidebarMenuProps> = ({ visible, onClose, onIt
           </View>
 
           {/* Список кнопок */}
-          <View style={styles.buttonsList}>
+          <ScrollView contentContainerStyle={styles.buttonsList} style={{ marginBottom: 16 }}>
             {menuItems.map((item) => (
               <Pressable
                 key={item.id}
@@ -56,11 +56,11 @@ export const SidebarMenu: React.FC<SidebarMenuProps> = ({ visible, onClose, onIt
                 <Text style={styles.buttonText}>{item.label}</Text>
               </Pressable>
             ))}
-          </View>
+          </ScrollView>
 
           {/* Кнопка "На главную" */}
           <Pressable
-            onPress={() => onItemPress?.('home')}
+            onPress={() => { onItemPress?.('home'); onClose(); }}
             style={({ pressed }) => [
               styles.homeButton,
               pressed && styles.pressed,
@@ -111,7 +111,6 @@ const styles = StyleSheet.create({
     fontWeight: '300',
   },
   buttonsList: {
-    flex: 1,
     gap: 17,
   },
   button: {

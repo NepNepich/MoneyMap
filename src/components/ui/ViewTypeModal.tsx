@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, Modal, Pressable, TouchableWithoutFeedback } from 'react-native';
 
-import type { TableView } from '../../utils/table';
+import { tableViews, type TableView } from '../../utils/table';
 
 interface ViewTypeModalProps {
   visible: boolean;
@@ -9,8 +9,6 @@ interface ViewTypeModalProps {
   onSelect: (value: TableView) => void;
   currentValue: TableView;
 }
-
-const options: TableView[] = ['Неделя', 'Месяц', 'Квартал', 'Год'];
 
 export const ViewTypeModal: React.FC<ViewTypeModalProps> = ({ visible, onClose, onSelect, currentValue }) => {
   const handleSelect = (option: TableView) => {
@@ -30,7 +28,7 @@ export const ViewTypeModal: React.FC<ViewTypeModalProps> = ({ visible, onClose, 
               <View style={styles.divider} />
 
               <View style={styles.buttonsList}>
-                {options.map((option) => (
+                {tableViews.map((option) => (
                   <Pressable
                     key={option}
                     onPress={() => handleSelect(option)}
@@ -66,6 +64,7 @@ const styles = StyleSheet.create({
   },
   container: {
     width: 320,
+    maxWidth: '94%',
     backgroundColor: '#FFFFFF',
     borderRadius: 24,
     padding: 20,

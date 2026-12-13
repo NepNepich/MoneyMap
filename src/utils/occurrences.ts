@@ -1,4 +1,4 @@
-import { localDateKey, parseDate, validTime, type RecurrenceRule, type NotificationSettings } from './schedule';
+import { frequencies, localDateKey, parseDate, validTime, type RecurrenceRule, type NotificationSettings } from './schedule';
 
 const positive = (n: number) => Number.isSafeInteger(n) && n > 0;
 const validDate = (key: string) => {
@@ -10,6 +10,9 @@ const validDays = (days: number[], max: number) =>
 
 export function scheduleError(date: string, rule?: RecurrenceRule, settings?: NotificationSettings) {
   if (!validDate(date)) return 'Проверьте дату операции';
+  if (settings && (typeof settings.enabled !== 'boolean' || typeof settings.message !== 'string')) {
+    return 'Проверьте параметры уведомления';
+  }
   if (settings?.enabled) {
     const { startDate, endDate, time } = settings;
     if (!time || !validTime(time)) return 'Выберите корректное время';
@@ -17,12 +20,15 @@ export function scheduleError(date: string, rule?: RecurrenceRule, settings?: No
         (startDate && endDate && startDate > endDate)) return 'Проверьте даты уведомлений';
   }
   if (!rule) return null;
+  if (typeof rule.custom !== 'boolean' || !Object.prototype.hasOwnProperty.call(frequencies, rule.frequency) ||
+      (rule.frequency === 'none' && Boolean(rule.custom))) return 'Проверьте вид повторения';
   if (!positive(rule.interval) || (!rule.custom && rule.interval !== 1)) return 'Проверьте интервал повторения';
   if (!rule.custom) return null;
   if (!validDate(rule.startDate) || date !== rule.startDate) return 'Проверьте дату начала серии';
   if (rule.frequency === 'weekly' && !validDays(rule.weekdays, 7)) return 'Выберите дни недели';
   if (rule.frequency === 'monthly' && !validDays(rule.monthDays, 31)) return 'Выберите дни месяца от 1 до 31';
   const end = rule.end;
+  if (!end || !['date', 'count', 'never'].includes(end.kind)) return 'Проверьте окончание серии';
   if (end.kind === 'date' && (!validDate(end.endDate) || end.endDate < date)) return 'Проверьте дату окончания серии';
   if (end.kind === 'count' && !positive(end.occurrenceCount)) return 'Проверьте число повторений';
   return null;

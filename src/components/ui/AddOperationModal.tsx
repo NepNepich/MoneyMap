@@ -94,6 +94,8 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
   const [amount, setAmount] = useState(editing?.amount.replace('.', ',') ?? '');
   const [date, setDate] = useState(() => editing ? displayDate(editing.date) : initialDate ?? displayDate(localDateKey(new Date())));
   const [amountError, setAmountError] = useState('');
+  const [validAmount, setValidAmount] = useState(true);
+  const [validInterest, setValidInterest] = useState(true);
 
   const [isCalendarVisible, setIsCalendarVisible] = useState(false);
 
@@ -123,7 +125,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
     if (isFact && !selectedAccount) return setError(accountId ? 'Счет не найден. Выберите другой счет' : 'Выберите счет');
     if (!selectedArticle) return setError(selectedId ? 'Выберите статью подходящего типа' : chooseLabel);
     const kopecks = parseAmountToKopeyks(amount);
-    if (kopecks === null || kopecks <= 0) {
+    if (!validAmount || kopecks === null || kopecks <= 0) {
       setError('');
       setAmountError('Введите сумму больше нуля с точностью до копеек');
       return;
@@ -131,7 +133,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
     const day = parseDate(date);
     if (!day) return setError('Выберите дату операции');
 
-    if (kind.action === 'pay' && (portion === null || portion < 0 || portion > kopecks)) {
+    if (kind.action === 'pay' && (!validInterest || portion === null || portion < 0 || portion > kopecks)) {
       return setError('Укажите проценты от нуля до общей суммы платежа');
     }
     const loanRate = parseRate(rate || terms?.rate || '0');
@@ -225,6 +227,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                         onPress={() => {
                           if (type !== kind) {
                             setType(kind);
+                            setValidInterest(true);
                             setInterest('');
                             setDue('');
                             setRate('');
@@ -243,6 +246,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                   {type === 'credit' && (
                     <LoanActions loanType={loanType} setLoanType={action => {
                       if (action === loanType) return;
+                      setValidInterest(true);
                       setLoanType(action); setError(''); setInterest(''); setRate(''); setDue('');
                     }} />
                   )}
@@ -428,6 +432,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                   <MoneyInput
                     style={styles.input}
                     error={amountError}
+                    onValidityChange={setValidAmount}
                     value={amount}
                     onChangeText={(text) => {
                       setAmount(text);
@@ -443,6 +448,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                     <>
                       <Text style={styles.inputLabel}>Из них проценты, ₽</Text>
                       <MoneyInput style={styles.input} value={interest} placeholder="0,00"
+                        onValidityChange={setValidInterest}
                         onChangeText={text => { setInterest(text); setError(''); }} />
                       {payment !== null && portion !== null && payment >= portion && (
                         <Text style={styles.inputLabel}>Основной долг · {formatAccountBalance(payment - portion)}</Text>
@@ -528,6 +534,7 @@ const styles = StyleSheet.create({
 
   container: {
     width: 320,
+    maxWidth: '96%',
     maxHeight: '90%',
     backgroundColor: '#FFFFFF',
     borderRadius: 20,

@@ -1,5 +1,7 @@
 import React from 'react';
-import { Pressable, Text, StyleSheet, View } from 'react-native';
+import { Pressable, Text, StyleSheet, Image } from 'react-native';
+
+const iconChevronDown = require('../../assets/icon-chevron-down.png');
 
 interface AppDateFieldProps {
   value?: string;
@@ -13,11 +15,7 @@ export const AppDateField: React.FC<AppDateFieldProps> = ({ value, placeholder =
       <Text style={value ? styles.valueText : styles.placeholderText}>
         {value || placeholder}
       </Text>
-      
-      {/* Иконка стрелочки вниз (имитация SVG кодом) */}
-      <View style={styles.chevronContainer}>
-        <View style={styles.chevron} />
-      </View>
+      <Image source={iconChevronDown} style={styles.chevron} resizeMode="contain" />
     </Pressable>
   );
 };
@@ -44,20 +42,5 @@ const styles = StyleSheet.create({
     fontSize: 20,
     color: '#000000',
   },
-  chevronContainer: {
-    width: 20,
-    height: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-    opacity: 0.3, // В Figma указано 30% прозрачности
-  },
-  chevron: {
-    width: 10,
-    height: 10,
-    borderRightWidth: 2,
-    borderBottomWidth: 2,
-    borderColor: '#000000',
-    transform: [{ rotate: '45deg' }],
-    marginTop: -4, // Выравнивание галочки
-  },
+  chevron: { width: 24, height: 24 },
 });
