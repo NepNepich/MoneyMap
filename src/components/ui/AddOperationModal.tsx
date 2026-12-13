@@ -15,8 +15,11 @@ import {
 import { usePathname, useRouter } from 'expo-router';
 import { useOperations } from '../../context/OperationsContext';
 import { useAccounts, formatAccountBalance } from '../../context/AccountsContext';
-import type { PlannedOperation, ActualOperation, ActualType } from '../../utils/finance';
-import { articleLabels, type Article } from '../../utils/articles';
+import { LoanActions } from './LoanModal';
+import { DepositActions } from './DepositModal';
+import { creditsAccount, currentBalances } from '../../utils/operationTotals';
+import { type PlannedOperation, type ActualOperation, type ActualType, type OperationKind } from '../../utils/finance';
+import { parseRate, articleLabels, type Article } from '../../utils/articles';
 import { repeats } from '../../utils/occurrences';
 import { notificationAvailable } from '../../utils/localNotifications';
 import { ConfirmModal } from './ConfirmModal';
@@ -43,6 +46,7 @@ interface AddOperationModalProps {
   scheduleEdit?: boolean;
   posted?: boolean;
   initialType?: ActualType;
+  initialPayment?: boolean;
   initialIsFact?: boolean;
   lockMode?: boolean;
   initialDate?: string;
@@ -58,6 +62,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
   scheduleEdit,
   posted,
   initialType,
+  initialPayment,
   initialDate,
   initialIsFact = true,
   lockMode = false,
@@ -66,12 +71,21 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
   const pathname = usePathname();
   const [origin] = useState(pathname);
   const { accounts } = useAccounts();
-  const { articles, addOperation, updateOperation, updateSchedule, plans, activePlanId, getPlan } = useOperations();
+  const { articles, operations, addOperation, updateOperation, updateSchedule, plans, activePlanId, getPlan } = useOperations();
   const [planId, setPlanId] = useState(editing?.planId ?? activePlanId);
   const [isPlanOpen, setIsPlanOpen] = useState(false);
   const plan = getPlan(planId);
   const fixed = lockMode || !!editing;
-  const [type, setType] = useState<ActualType>(editing?.type ?? initialType ?? (article?.type === 'expense' ? 'expense' : 'income'));
+  const [type, setType] = useState<ActualType>(editing?.type ?? initialType ?? article?.type ?? 'income');
+  const [loanType, setLoanType] = useState<'get' | 'pay'>(editing?.action === 'pay' || initialPayment ? 'pay' : 'get');
+  const [actionType, setActionType] = useState<'deposit' | 'withdraw'>(editing?.action === 'withdraw' ? 'withdraw' : 'deposit');
+  const [interest, setInterest] = useState(editing?.interestKopecks ? formatKopecks(editing.interestKopecks).replace('.', ',') : '');
+  const [rate, setRate] = useState(editing?.rate ?? '');
+  const [due, setDue] = useState(editing?.repaymentDate ?? '');
+  const [dueOpen, setDueOpen] = useState(false);
+  const kind: OperationKind = type === 'credit' ? { type, action: loanType }
+    : type === 'deposit' ? { type, action: actionType } : { type };
+  const balances = React.useMemo(() => currentBalances(articles, operations), [articles, operations]);
   const [accountId, setAccountId] = useState(editing?.accountId ?? '');
   const [isAccountOpen, setIsAccountOpen] = useState(false);
   const selectedAccount = accounts.find(item => item.id === accountId);
@@ -91,6 +105,10 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
   const [selectedId, setSelectedId] = useState(editing?.articleId ?? article?.id ?? '');
   const articleOptions = articles.filter(item => item.type === type);
   const selectedArticle = articleOptions.find(item => item.id === selectedId);
+  const terms = selectedArticle && 'initialKopecks' in selectedArticle ? selectedArticle : undefined;
+  const chooseLabel = type === 'credit' ? 'Выберите кредит' : type === 'deposit' ? 'Выберите депозит' : 'Выберите статью';
+  const portion = parseAmountToKopeyks(interest || '0');
+  const payment = parseAmountToKopeyks(amount);
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
   const [isArticleOpen, setIsArticleOpen] = useState(false);
@@ -103,7 +121,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
     if (saving.current) return;
     if (!isFact && !plan) return setError('Выберите существующий финансовый план');
     if (isFact && !selectedAccount) return setError(accountId ? 'Счет не найден. Выберите другой счет' : 'Выберите счет');
-    if (!selectedArticle) return setError(selectedId ? 'Выберите статью подходящего типа' : 'Выберите статью');
+    if (!selectedArticle) return setError(selectedId ? 'Выберите статью подходящего типа' : chooseLabel);
     const kopecks = parseAmountToKopeyks(amount);
     if (kopecks === null || kopecks <= 0) {
       setError('');
@@ -113,11 +131,21 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
     const day = parseDate(date);
     if (!day) return setError('Выберите дату операции');
 
+    if (kind.action === 'pay' && (portion === null || portion < 0 || portion > kopecks)) {
+      return setError('Укажите проценты от нуля до общей суммы платежа');
+    }
+    const loanRate = parseRate(rate || terms?.rate || '0');
+    if (kind.action === 'get' && loanRate === null) return setError('Проверьте процентную ставку');
+    if (kind.action === 'get' && !repeats(recurrence) && due && due < localDateKey(day)) return setError('Дата погашения раньше получения');
     saving.current = true;
     setBusy(true);
     let problem: string | null;
     try {
-      const fields = { type, recurrence, notifications, articleId: selectedId, amount: formatKopecks(kopecks), date: localDateKey(day), comment };
+      const fields = {
+        ...kind, recurrence, notifications, articleId: selectedId, amount: formatKopecks(kopecks), date: localDateKey(day), comment,
+        ...(kind.action === 'pay' ? { interestKopecks: portion ?? 0 } : {}),
+        ...(kind.action === 'get' ? { rate: loanRate ?? undefined, repaymentDate: repeats(recurrence) ? undefined : due || undefined } : {}),
+      };
       const data: ActualOperation | PlannedOperation = isFact
         ? { ...fields, isFact: true, accountId }
         : { ...fields, isFact: false, planId };
@@ -178,35 +206,55 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                     <Text style={styles.infoLabel}>Статья</Text>
                     <Pressable style={styles.articleSelector} onPress={() => setIsArticleOpen(true)}>
                       <Text style={styles.infoValue} numberOfLines={1}>
-                        {selectedArticle?.name ?? 'Выберите статью'}
+                        {selectedArticle?.name ?? chooseLabel}
                       </Text>
                       <Image source={iconChevronDown} style={styles.chevronIcon} resizeMode="contain" />
                     </Pressable>
                   </View>
                   {!articleOptions.length && (
                     <Pressable onPress={createCategory}>
-                      <Text style={styles.link}>Создайте категорию {type === 'income' ? 'дохода' : 'расхода'}</Text>
+                      <Text style={styles.link}>{type === 'credit' ? 'Добавьте кредит' : type === 'deposit' ? 'Добавьте депозит' : 'Создайте категорию'}</Text>
                     </Pressable>
                   )}
 
                   <Text style={styles.inputLabel}>Тип операции</Text>
                   <View style={styles.toggleContainer}>
-                    {(['income', 'expense'] as const).map(kind => (
+                    {(['income', 'expense', 'credit', 'deposit'] as const).map(kind => (
                       <Pressable key={kind} accessibilityRole="radio" accessibilityState={{ checked: type === kind }}
                         style={[styles.toggleButton, type === kind && styles.toggleButtonActive]}
                         onPress={() => {
                           if (type !== kind) {
                             setType(kind);
+                            setInterest('');
+                            setDue('');
+                            setRate('');
+                            setLoanType('get');
+                            setActionType('deposit');
                             setSelectedId('');
                             setError('');
                           }
                         }}>
-                        <Text style={[styles.toggleText, type === kind && styles.toggleTextActive]}>
+                        <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.toggleText, { fontSize: 13 }, type === kind && styles.toggleTextActive]}>
                           {articleLabels[kind]}
                         </Text>
                       </Pressable>
                     ))}
                   </View>
+                  {type === 'credit' && (
+                    <LoanActions loanType={loanType} setLoanType={action => {
+                      if (action === loanType) return;
+                      setLoanType(action); setError(''); setInterest(''); setRate(''); setDue('');
+                    }} />
+                  )}
+                  {type === 'deposit' && (
+                    <DepositActions actionType={actionType} setActionType={action => { setActionType(action); setError(''); }} />
+                  )}
+                  {terms && (
+                    <Text style={styles.inputLabel}>
+                      {terms.type === 'credit' ? 'Текущий долг' : 'На депозите'} · {formatAccountBalance(balances.get(terms.id) ?? 0)}
+                      {' · '}{terms.rate}%
+                    </Text>
+                  )}
                   <Text style={styles.inputLabel}>Вид операции</Text>
                   <View style={styles.toggleContainer}>
                     <Pressable
@@ -249,7 +297,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                   {isFact && (
                     <>
                       <Text style={styles.inputLabel}>
-                        {type === 'income' ? 'Счет зачисления' : 'Счет списания'}
+                        {creditsAccount(kind) ? 'Счет зачисления' : 'Счет списания'}
                       </Text>
                       {accounts.length ? (
                         <Pressable style={styles.dropdownInput} onPress={() => setIsAccountOpen(true)}>
@@ -285,6 +333,23 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                     />
                   </Pressable>
 
+                  {kind.action === 'get' && (
+                    <>
+                      <Text style={styles.inputLabel}>Ставка, %</Text>
+                      <TextInput style={styles.input} value={rate} onChangeText={setRate}
+                        keyboardType="decimal-pad" placeholder={terms?.rate ?? 'Ставка по кредиту'} />
+                      {!repeats(recurrence) && (
+                        <>
+                          <Text style={styles.inputLabel}>Дата погашения</Text>
+                          <Pressable style={styles.dateInput} onPress={() => setDueOpen(true)}>
+                            <Text style={styles.dateText}>{due ? displayDate(due) : 'Выберите дату'}</Text>
+                            <Image source={iconCalendarSmall} style={styles.smallIcon} />
+                          </Pressable>
+                          {!!due && <Pressable onPress={() => setDue('')}><Text style={styles.link}>Очистить дату</Text></Pressable>}
+                        </>
+                      )}
+                    </>
+                  )}
                   {/* КОММЕНТАРИЙ */}
                   <Text style={styles.inputLabel}>
                     Комментарий
@@ -357,7 +422,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                   )}
                   {/* СУММА */}
                   <Text style={styles.inputLabel}>
-                    Сумма, ₽
+                    {kind.action === 'pay' ? 'Платеж всего, ₽' : 'Сумма, ₽'}
                   </Text>
 
                   <MoneyInput
@@ -374,6 +439,16 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                     placeholderTextColor="rgba(118, 112, 112, 0.5)"
                   />
 
+                  {kind.action === 'pay' && (
+                    <>
+                      <Text style={styles.inputLabel}>Из них проценты, ₽</Text>
+                      <MoneyInput style={styles.input} value={interest} placeholder="0,00"
+                        onChangeText={text => { setInterest(text); setError(''); }} />
+                      {payment !== null && portion !== null && payment >= portion && (
+                        <Text style={styles.inputLabel}>Основной долг · {formatAccountBalance(payment - portion)}</Text>
+                      )}
+                    </>
+                  )}
                   {!!error && <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>}
                   {/* КНОПКИ */}
                   <View style={styles.actions}>
@@ -401,6 +476,8 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
             </TouchableWithoutFeedback>
           </View>
         </TouchableWithoutFeedback>
+        <CalendarModal visible={dueOpen} minimumDate={parseDate(date)} value={parseDate(due) ?? parseDate(date)}
+          onClose={() => setDueOpen(false)} onSave={d => setDue(localDateKey(d))} />
         <CalendarModal visible={isCalendarVisible} value={parseDate(date)}
           onClose={() => setIsCalendarVisible(false)}
           onSave={d => {
@@ -417,12 +494,12 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
           getLabel={item => `${item.title} · ${formatAccountBalance(item.balanceKopecks)}`}
           create={{ label: 'Добавить счет', onPress: createAccount }}
           onSelect={item => { setAccountId(item.id); setError(''); }} onClose={() => setIsAccountOpen(false)} />
-        <SelectModal visible={isArticleOpen} title="Выберите статью" items={articleOptions}
+        <SelectModal visible={isArticleOpen} title={chooseLabel} items={articleOptions}
           selectedKey={selectedId} getKey={item => item.id}
           getLabel={item => `${item.name} · ${articleLabels[item.type]}`}
           emptyText="Сначала добавьте статью"
           create={{ label: 'Добавить статью', onPress: createCategory }}
-          onSelect={item => { setSelectedId(item.id); setError(''); }} onClose={() => setIsArticleOpen(false)} />
+          onSelect={item => { if (item.id !== selectedId) setRate(''); setSelectedId(item.id); setError(''); }} onClose={() => setIsArticleOpen(false)} />
         <RecurrenceModal visible={isRegularityOpen} value={recurrence} startDate={parseDate(date)}
           onClose={() => setIsRegularityOpen(false)} onSave={rule => {
             setRecurrence(rule);

@@ -28,7 +28,8 @@ export const TableScreen: React.FC = () => {
   const [isFact, setIsFact] = useState(true);
 
   const { activePlanId, articles, operations, schedules } = useOperations();
-  const rows = useMemo(() => getTableRows(articles), [articles]);
+  const showAdjustments = isFact && operations.some(op => op.type === 'adjustment');
+  const rows = useMemo(() => getTableRows(articles, showAdjustments), [articles, showAdjustments]);
   const columns = useMemo(() => tablePeriods(selectedDate, viewType), [selectedDate, viewType]);
   const cells = useMemo(() => tableCells(rows, columns, operations, activePlanId, isFact, schedules),
     [rows, columns, operations, activePlanId, isFact, schedules]);

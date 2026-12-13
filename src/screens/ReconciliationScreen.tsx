@@ -1,94 +1,202 @@
-import React from 'react';
-import { View, Text, StyleSheet, Pressable, Image, ScrollView } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { View, Text, StyleSheet, Pressable, Image, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { IconButton } from '../components/ui/IconButton';
-import { useMenu } from '../context/MenuContext';
 import { useRouter } from 'expo-router';
+import { IconButton } from '../components/ui/IconButton';
+import { MoneyInput } from '../components/ui/MoneyInput';
+import { ConfirmModal } from '../components/ui/ConfirmModal';
+import { FormModal } from '../components/ui/FormModal';
+import { useMenu } from '../context/MenuContext';
+import { useAccounts, formatAccountBalance } from '../context/AccountsContext';
+import { useOperations } from '../context/OperationsContext';
+import { compareBalances, reconciliationRows, staleBalances, type ReconciliationInput } from '../utils/reconciliation';
 
-// Иконки
-const iconCard = require('../assets/icon-card.png'); // Иконка карты
-const iconCheck = require('../assets/icon-check.png'); // Иконка галочки
+const iconCard = require('../assets/icon-card.png');
+const iconCheck = require('../assets/icon-check.png');
 
-const ACCOUNTS = [
-  { id: '1', name: 'Счёт №1', appBalance: '10 000,00 ₽', factBalance: '9 800,00 ₽' },
-  { id: '2', name: 'Счёт №2', appBalance: '5 000,00 ₽', factBalance: '5 000,00 ₽' },
-  { id: '3', name: 'Счёт №3', appBalance: '20 500,00 ₽', factBalance: '20 800,00 ₽' },
-];
+function Difference({ amount, large = false }: { amount: number | null; large?: boolean }) {
+  const color = !amount ? '#000000' : amount > 0 ? '#16805B' : '#BD4E4E';
+  return (
+    <Text numberOfLines={1} adjustsFontSizeToFit style={[large ? styles.totalValue : styles.dataValue, { color }]}>
+      {amount === null ? '—' : (amount > 0 ? '+' : '') + formatAccountBalance(amount)}
+    </Text>
+  );
+}
 
 export const ReconciliationScreen: React.FC = () => {
   const { openMenu } = useMenu();
   const router = useRouter();
+  const { accounts } = useAccounts();
+  const { accountRevision, reconcileAccounts } = useOperations();
+  const [revision, setRevision] = useState(accountRevision);
+  const [edits, setEdits] = useState(new Map<string, string>());
+  const [warnings, setWarnings] = useState(new Set<string>());
+  const [pending, setPending] = useState<ReconciliationInput[] | null>(null);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState(false);
+  const saving = useRef(false);
+
+  const input = reconciliationRows(accounts, edits);
+  const result = compareBalances(accounts, input);
+  const summary = typeof result === 'string' ? null : result;
+  const stale = accountRevision !== revision && (edits.size > 0 || !!pending);
+  const invalid = accounts.some(a => warnings.has(a.id));
+  const disabled = !summary || invalid || summary.difference === null || !summary.count;
+  const table = () => router.navigate('/');
+
+  function change(id: string, value: string) {
+    if (!edits.size) setRevision(accountRevision);
+    setEdits(old => new Map(old).set(id, value));
+    setError('');
+  }
+
+  function confirm() {
+    if (!pending || saving.current) return;
+    saving.current = true;
+    try {
+      const problem = reconcileAccounts(revision, pending);
+      if (problem) {
+        setError(problem);
+        return;
+      }
+      setEdits(new Map());
+      setWarnings(new Set());
+      setError('');
+      setSuccess(true);
+    } catch {
+      setError('Не удалось сохранить сверку. Проверьте остатки и повторите попытку.');
+    } finally {
+      setPending(null);
+      saving.current = false;
+    }
+  }
 
   return (
-    // Убрали LinearGradient, теперь просто View с фоном #F6F8FC
     <View style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
-        
-        {/* Шапка */}
         <View style={styles.header}>
-          <Text style={styles.title}>Сверка баланса</Text>
+          <Text style={styles.title} numberOfLines={1} adjustsFontSizeToFit>Сверка баланса</Text>
           <IconButton onPress={openMenu} />
         </View>
-
-        {/* Карточка с общей разницей */}
-        <View style={styles.totalCard}>
-          <Text style={styles.totalLabel}>Общее расхождение</Text>
-          <Text style={styles.totalValue}>+100,00 ₽</Text>
-        </View>
-
-        {/* Список счетов */}
-        <ScrollView showsVerticalScrollIndicator={false} style={styles.accountsList}>
-          {ACCOUNTS.map((account) => (
-            <View key={account.id} style={styles.accountCard}>
-              
-              {/* Заголовок счёта */}
-              <View style={styles.accountHeader}>
-                <View style={styles.accountTitleRow}>
-                  <Image source={iconCard} style={styles.cardIcon} resizeMode="contain" />
-                  <Text style={styles.accountName}>{account.name}</Text>
-                </View>
-              </View>
-
-              {/* Данные приложения */}
-              <View style={styles.dataRow}>
-                <Text style={styles.dataLabel}>По данным приложения</Text>
-                <Text style={styles.dataValue}>{account.appBalance}</Text>
-              </View>
-
-              {/* Фактические данные (в зеленой плашке) */}
-              <View style={styles.dataRow}>
-                <Text style={styles.dataLabel}>Фактически</Text>
-                <View style={styles.factBadge}>
-                  <Image source={iconCheck} style={styles.checkIcon} resizeMode="contain" />
-                  <Text style={styles.factValue}>{account.factBalance}</Text>
-                </View>
-              </View>
-
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={styles.accountsList}>
+            <View style={styles.totalCard}>
+              <Text style={styles.totalLabel}>Общее расхождение</Text>
+              <Difference large amount={invalid ? null : summary?.difference ?? null} />
             </View>
-          ))}
-        </ScrollView>
 
-        {/* Кнопки */}
-         <View style={styles.actions}>
-          {/* Верхняя группа кнопок */}
-          <View style={styles.topButtons}>
-            <Pressable style={styles.primaryButton}>
-              <Text style={styles.primaryButtonText}>Учесть разницу</Text>
-            </Pressable>
-            
-            <Pressable style={styles.secondaryButton}
-              onPress={() => router.navigate('/')}>
-              <Text style={styles.secondaryButtonText}>Перейти в таблицу</Text>
-            </Pressable>
-          </View>
+            {input.map(({ accountId, actual, expected }, index) => {
+              const account = accounts[index];
+              const delta = warnings.has(accountId) ? null : summary?.rows[index].delta ?? null;
+              return (
+                <View key={accountId} style={styles.accountCard}>
+                  <View style={styles.accountHeader}>
+                    <View style={styles.accountTitleRow}>
+                      <Image source={iconCard} style={styles.cardIcon} resizeMode="contain" />
+                      <Text style={styles.accountName}>{account.title}</Text>
+                    </View>
+                  </View>
+                  <View style={styles.dataRow}>
+                    <Text style={styles.dataLabel}>По данным приложения</Text>
+                    <Text style={styles.dataValue}>{formatAccountBalance(expected)}</Text>
+                  </View>
+                  <View style={styles.dataRow}>
+                    <Text style={styles.dataLabel}>Фактически</Text>
+                    <View style={styles.factBadge}>
+                      <Pressable accessibilityRole="button" accessibilityLabel={'Изменить знак, ' + account.title}
+                        onPress={() => change(accountId, actual.startsWith('-') ? actual.slice(1) : '-' + actual)}>
+                        <Text style={styles.sign}>±</Text>
+                      </Pressable>
+                      <View style={{ flex: 1 }}>
+                        <MoneyInput allowNegative style={styles.factValue} selectTextOnFocus value={actual}
+                          accessibilityLabel={'Фактический остаток, ' + account.title}
+                          onValidityChange={valid => setWarnings(old => {
+                            if (valid === !old.has(accountId)) return old;
+                            const next = new Set(old);
+                            if (valid) next.delete(accountId);
+                            else next.add(accountId);
+                            return next;
+                          })}
+                          onChangeText={value => change(accountId, value)} />
+                      </View>
+                      <Text>₽</Text>
+                      {delta === 0 && <Image source={iconCheck} style={styles.checkIcon} resizeMode="contain" />}
+                    </View>
+                  </View>
+                  {summary?.rows[index].value === null && <Text style={styles.error}>Введите корректный остаток</Text>}
+                  <View style={styles.dataRow}>
+                    <Text style={styles.dataLabel}>Разница</Text>
+                    <Difference amount={delta} />
+                  </View>
+                </View>
+              );
+            })}
 
-          {/* Нижняя кнопка (Отмена) */}
-          <Pressable style={styles.cancelButton}
-            onPress={() => router.back()}>
-            <Text style={styles.cancelButtonText}>Отмена</Text>
-          </Pressable>
-        </View>
+            {summary ? (
+              <View style={styles.accountCard}>
+                <View style={styles.dataRow}>
+                  <Text style={styles.dataLabel}>Расчетная сумма</Text>
+                  <Text style={styles.dataValue}>{formatAccountBalance(summary.expectedTotal)}</Text>
+                </View>
+                <View style={styles.dataRow}>
+                  <Text style={styles.dataLabel}>Фактическая сумма</Text>
+                  <Text style={styles.dataValue}>{invalid || summary.actualTotal === null ? '—' : formatAccountBalance(summary.actualTotal)}</Text>
+                </View>
+                <View style={styles.dataRow}>
+                  <Text style={styles.dataLabel}>Общая разница</Text>
+                  <Difference amount={invalid ? null : summary.difference} />
+                </View>
+                {!invalid && summary.difference !== null && (
+                  <Text style={styles.dataLabel}>{summary.count ? 'Счетов с расхождением — ' + summary.count : 'Все остатки совпадают'}</Text>
+                )}
+              </View>
+            ) : (
+              <View style={styles.accountCard}>
+                <Text style={accounts.length ? styles.error : styles.accountName}>
+                  {typeof result === 'string' && result}
+                </Text>
+              </View>
+            )}
 
+            {(stale || !!error) && <Text accessibilityRole="alert" style={styles.error}>{stale ? staleBalances : error}</Text>}
+            <View style={styles.actions}>
+              <View style={styles.topButtons}>
+                {stale ? (
+                  <Pressable style={styles.secondaryButton} onPress={() => {
+                    setPending(null);
+                    setRevision(accountRevision);
+                    setError('');
+                  }}>
+                    <Text style={styles.secondaryButtonText}>Остатки проверены</Text>
+                  </Pressable>
+                ) : (
+                  <Pressable accessibilityRole="button" disabled={disabled}
+                    style={[styles.primaryButton, disabled && { opacity: 0.5 }]}
+                    onPress={() => { setError(''); setPending(input); }}>
+                    <Text style={styles.primaryButtonText}>Учесть разницу</Text>
+                  </Pressable>
+                )}
+                <Pressable style={styles.secondaryButton} onPress={table}>
+                  <Text style={styles.secondaryButtonText}>Вернуться в таблицу</Text>
+                </Pressable>
+              </View>
+              <Pressable style={styles.cancelButton} onPress={() => router.canGoBack() ? router.back() : table()}>
+                <Text style={styles.cancelButtonText}>Отмена</Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+        <ConfirmModal visible={!!pending && !stale} title="Подтверждение сверки"
+          message={'Будут созданы корректировки и изменены остатки по счетам. Продолжить?\n\n' +
+            (summary?.rows.filter(row => row.delta).map(({ account, delta }) =>
+              account.title + '  ' + (delta && delta > 0 ? '+' : '') + formatAccountBalance(delta ?? 0)).join('\n') ?? '')}
+          confirmText="Учесть разницу" onCancel={() => setPending(null)} onConfirm={confirm} />
+        {success && (
+          <FormModal title="Разница учтена" cancelText="Вернуться в таблицу"
+            onClose={() => { setSuccess(false); table(); }}>
+            <Text>Остатки обновлены. Корректировки сохранены в истории сверки.</Text>
+          </FormModal>
+        )}
       </SafeAreaView>
     </View>
   );
@@ -109,6 +217,7 @@ const styles = StyleSheet.create({
     marginBottom: 16 
   },
   title: { 
+    flexShrink: 1,
     fontSize: 32, 
     fontWeight: '500', 
     color: '#000000' 
@@ -167,6 +276,7 @@ const styles = StyleSheet.create({
     height: 20,
   },
   accountName: {
+    flexShrink: 1,
     fontSize: 16,
     fontWeight: '500',
     color: '#000000',
@@ -179,11 +289,13 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   dataLabel: {
+    flexShrink: 1, marginRight: 6,
     fontSize: 12,
     fontWeight: '400',
     color: 'rgba(0, 0, 0, 0.5)',
   },
   dataValue: {
+    flexShrink: 1, textAlign: 'right',
     fontSize: 12,
     fontWeight: '500',
     color: '#000000',
@@ -191,6 +303,7 @@ const styles = StyleSheet.create({
 
   // Стили для зеленой плашки с фактическим балансом
   factBadge: {
+    flex: 1, maxWidth: 225,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -203,15 +316,18 @@ const styles = StyleSheet.create({
     width: 16,
     height: 16,
   },
+  error: { color: '#BD4E4E', fontSize: 14, marginBottom: 10 },
+  sign: { color: '#116F63', fontSize: 20, fontWeight: '600', padding: 6 },
   factValue: {
-    fontSize: 12,
+    height: 40, paddingHorizontal: 4, textAlign: 'right', backgroundColor: 'transparent',
+    fontSize: 16,
     fontWeight: '500',
-    color: '#000000', // Или #16805B, если нужен зеленый текст
+    color: '#000000',
   },
 
    actions: {
     paddingBottom: 24,
-    gap: 95, // <--- ОТСТУП МЕЖДУ ГРУППОЙ И КНОПКОЙ ОТМЕНЫ
+    gap: 24,
   },
   topButtons: {
     gap: 12, // <--- ОТСТУП МЕЖДУ ВЕРХНИМИ КНОПКАМИ

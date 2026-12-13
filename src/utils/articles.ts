@@ -49,11 +49,11 @@ export function parseArticle(input: {
 type Section = {
   id: string;
   name: string;
-  type: 'header' | 'header_expense' | 'balance' | 'credits' | 'deposits';
+  type: 'header' | 'header_expense' | 'balance' | 'credits' | 'deposits' | 'interest' | 'adjustments';
 };
 export type TableRow = Section | Article;
 
-export function getTableRows(articles: Article[]): TableRow[] {
+export function getTableRows(articles: Article[], showAdjustments = false): TableRow[] {
   const group = (type: ArticleType) => articles.filter(item => item.type === type);
   const credits = group('credit');
   const rows: TableRow[] = [
@@ -64,8 +64,10 @@ export function getTableRows(articles: Article[]): TableRow[] {
     ...group('expense'),
   ];
   if (credits.length) {
+    rows.push({ id: 'interest', name: 'Проценты по кредитам', type: 'interest' });
     rows.push({ id: 'credits', name: 'Кредиты и займы', type: 'credits' }, ...credits);
   }
   rows.push({ id: '12', name: 'Депозиты', type: 'deposits' }, ...group('deposit'));
+  if (showAdjustments) rows.push({ id: 'adjustments', name: 'Сверка баланса', type: 'adjustments' });
   return rows;
 }

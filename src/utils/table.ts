@@ -49,7 +49,7 @@ export function tableCells(rows: TableRow[], periods: Period[], operations: Oper
   function place(op: Operation, series?: Schedule) {
     const index = periods.findIndex(period => op.date >= period.from && op.date <= period.to);
     const article = byId.get(op.articleId);
-    if (index < 0 || !article) return;
+    if (index < 0) return;
     const column = columns[index];
     const include = (row?: TableRow) => {
       if (!row) return;
@@ -58,9 +58,17 @@ export function tableCells(rows: TableRow[], periods: Period[], operations: Oper
       else cell.operations.push(op);
       column.set(row.id, cell);
     };
+    if (op.type === 'adjustment') return include(byType.get('adjustments'));
+    if (!article) return;
     include(article);
     include(byType.get(sections[article.type]));
     if (article.type === 'income' || article.type === 'expense') include(byType.get('balance'));
+    // В расходах отображаем только процентную часть того же платежа.
+    if (op.action === 'pay' && op.interestKopecks) {
+      include(byType.get('interest'));
+      include(byType.get('header_expense'));
+      include(byType.get('balance'));
+    }
   }
   for (const op of operations) {
     if (op.isFact !== fact || (!fact && op.planId !== planId)) continue;
@@ -80,7 +88,8 @@ export function tableCells(rows: TableRow[], periods: Period[], operations: Oper
   }
   for (const column of columns) {
     for (const [id, cell] of column) {
-      cell.value = periodTotal(cell.operations, id === byType.get('balance')?.id);
+      cell.value = periodTotal(cell.operations, id === byType.get('balance')?.id,
+        id === byType.get('header_expense')?.id || id === byType.get('interest')?.id);
     }
   }
   return columns;

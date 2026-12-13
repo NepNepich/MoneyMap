@@ -24,7 +24,7 @@ interface CellHistoryModalProps {
   total: string;
   dateRange: string;
   history: OperationHistoryItem[];
-  onAdd: () => void;
+  onAdd?: () => void;
   onEditItem: (id: string) => void;
   onConfirmItem: (id: string, date: string) => string | null;
   onDeleteItem: (id: string) => string | null;
@@ -91,14 +91,14 @@ export const CellHistoryModal: React.FC<CellHistoryModalProps> = ({
                       </View>
 
                       {/* Кнопки действий (выровнены по высоте с суммой) */}
-                      <View style={styles.itemActions}>
+                      {onAdd && <View style={styles.itemActions}>
                         <Pressable style={styles.iconActionButton} accessibilityRole="button" accessibilityLabel="Редактировать" onPress={() => onEditItem(item.sourceId)}>
                           <Image source={iconEdit} style={styles.actionIconImage} resizeMode="contain" />
                         </Pressable>
                         <Pressable style={styles.iconActionButton} accessibilityRole="button" accessibilityLabel="Удалить" onPress={() => { setPosting(false); setError(''); setPendingId(item.id); }}>
                           <Image source={iconTrash} style={styles.actionIconImage} resizeMode="contain" />
                         </Pressable>
-                      </View>
+                      </View>}
 
                     </View>
                 )}
@@ -106,9 +106,9 @@ export const CellHistoryModal: React.FC<CellHistoryModalProps> = ({
 
               {!!error && <Text style={{ color: '#BD4E4E' }}>{error}</Text>}
               <View style={styles.actionsGrid}>
-                  <Pressable style={styles.primaryButton} onPress={onAdd}>
+                  {onAdd && <Pressable style={styles.primaryButton} onPress={onAdd}>
                     <Text style={styles.primaryButtonText}>Добавить операцию</Text>
-                  </Pressable>
+                  </Pressable>}
                 
                   <Pressable style={styles.secondaryButton} onPress={onClose}>
                    <Text style={styles.secondaryButtonText}>Закрыть</Text>

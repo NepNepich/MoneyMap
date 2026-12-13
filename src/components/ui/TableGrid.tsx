@@ -4,11 +4,9 @@ import { occurrenceId, repeats } from '../../utils/occurrences';
 import { CellHistoryModal, type OperationHistoryItem } from './CellHistoryModal';
 import { EditOperationModal } from './EditOperationModal';
 import { AddOperationModal } from './AddOperationModal';
-import { LoanModal } from './LoanModal';
-import { DepositModal } from './DepositModal';
 import { ArticleDetailsModal } from './ArticleDetailsModal';
 import type { TableRow } from '../../utils/articles';
-import { signedAmount } from '../../utils/operationTotals';
+import { signedAmount, currentBalances, actionLabels } from '../../utils/operationTotals';
 import { localDateKey, displayDate } from '../../utils/schedule';
 import { formatKopecks } from '../../utils/money';
 
@@ -33,8 +31,9 @@ export const TableGrid: React.FC<TableGridProps> = ({
    isFact = true,
   }) => {
 
-  const { articles, accounts, operations, schedules, confirmOccurrence, deleteSchedule, activePlanId, getPlan, updateOperation, deleteOperation } = useOperations();
+  const { articles, accounts, operations, schedules, confirmOccurrence, deleteSchedule, activePlanId, deleteOperation } = useOperations();
   const articleMap = useMemo(() => new Map(articles.map(item => [item.id, item])), [articles]);
+  const balances = useMemo(() => currentBalances(articles, operations), [articles, operations]);
   const names = useMemo(() => new Map(accounts.map(item => [item.id, item.title])), [accounts]);
   const planId = isFact ? undefined : activePlanId;
   const today = localDateKey(new Date());
@@ -52,19 +51,26 @@ export const TableGrid: React.FC<TableGridProps> = ({
   const editing = schedule ?? (editId ? operations.find(op => op.id === editId) : undefined);
   const initialDate = period ? displayDate(selected?.index === current ? today : period.from) : '';
   const closeForm = () => { setAdding(false); setEditId(null); };
-  const credit = row?.type === 'credit' || row?.type === 'credits';
+  const credit = row?.type === 'credit' || row?.type === 'credits' || row?.type === 'interest';
   const deposit = row?.type === 'deposit' || row?.type === 'deposits';
   const history = useMemo<OperationHistoryItem[]>(() => {
     if (!row) return [];
     const items: OperationHistoryItem[] = [...(cell?.operations ?? [])]
       .sort((a, b) => b.date.localeCompare(a.date)).map(op => ({
         id: op.occurrenceId ?? op.id, sourceId: op.id,
-        series: !op.isFact && !!op.type && repeats(op.recurrence),
+        series: !op.isFact && repeats(op.recurrence),
         date: displayDate(op.date),
-        comment: op.comment,
-        description: [!article && articleMap.get(op.articleId)?.name, op.accountId && names.get(op.accountId),
+        comment: op.type === 'adjustment'
+          ? [op.beforeKopecks, op.afterKopecks].map(n => formatKopecks(n).replace('.', ',') + ' ₽').join(' → ')
+          : op.comment,
+        description: [op.action && actionLabels[op.action],
+          op.action === 'get' && op.rate && `Ставка ${op.rate}%`,
+          op.repaymentDate && `Погасить до ${displayDate(op.repaymentDate)}`,
+          op.action === 'pay' && `Платеж ${op.amount.replace('.', ',')} ₽ · проценты ${formatKopecks(op.interestKopecks ?? 0).replace('.', ',')} ₽`,
+          !article && articleMap.get(op.articleId)?.name, op.accountId && names.get(op.accountId),
           op.occurrenceId && (isFact ? 'Проведено' : 'Серия')].filter(Boolean).join(' · '),
-        amount: signedAmount(op, row.type === 'balance').replace('.', ',') + ' ₽',
+        amount: (op.type === 'adjustment' && !op.amount.startsWith('-') ? '+' : '') +
+          signedAmount(op, row.type === 'balance', row.type === 'header_expense' || row.type === 'interest').replace('.', ',') + ' ₽',
       }));
     const visible = new Set<string>();
     for (const { series, date } of cell?.expected ?? []) {
@@ -72,14 +78,14 @@ export const TableGrid: React.FC<TableGridProps> = ({
       items.push({
         id: occurrenceId(series.id, date), sourceId: series.id, expected: date, series: true,
         date: displayDate(date), comment: series.comment,
-        description: ['Ожидается', articleMap.get(series.articleId)?.name, names.get(series.accountId)].join(' · '),
+        description: ['Ожидается', series.action && actionLabels[series.action], articleMap.get(series.articleId)?.name, names.get(series.accountId)].filter(Boolean).join(' · '),
         amount: series.amount.replace('.', ',') + ' ₽',
       });
     }
     // Даже если все события проведены или в периоде нет подходящих дат, правило доступно из статьи.
     if (article) {
       for (const source of isFact ? schedules : operations) {
-        if (source.articleId !== article.id || source.planId !== planId || !source.type ||
+        if (source.articleId !== article.id || source.planId !== planId ||
             !repeats(source.recurrence) || visible.has(source.id) || items.some(item => item.sourceId === source.id)) continue;
         items.push({ id: source.id, sourceId: source.id, series: true, scheduleOnly: true, date: displayDate(source.date),
           amount: source.amount.replace('.', ',') + ' ₽', description: 'Расписание · начало серии', comment: source.comment });
@@ -124,7 +130,7 @@ export const TableGrid: React.FC<TableGridProps> = ({
                   </Text>
                   {'initialKopecks' in article && (
                     <Text style={styles.initial} numberOfLines={1} adjustsFontSizeToFit>
-                      Нач. {formatKopecks(article.initialKopecks).replace('.', ',')} ₽
+                      {isFact ? (article.type === 'credit' ? 'Долг' : 'Итого') : 'Нач.'} {formatKopecks(isFact ? balances.get(article.id) ?? 0 : article.initialKopecks).replace('.', ',')} ₽
                     </Text>
                   )}
                 </Pressable>
@@ -156,7 +162,7 @@ export const TableGrid: React.FC<TableGridProps> = ({
 
               {rows.map((article, index) => {
                 const isEven = index % 2 === 0;
-                const isBalanceRow = article.type === 'balance';
+                const isBalanceRow = article.type === 'balance' || article.type === 'adjustments';
 
                 return (
                   <View key={article.id} style={styles.dataRow}>
@@ -191,7 +197,7 @@ export const TableGrid: React.FC<TableGridProps> = ({
         </View>
       </ScrollView>
 
-  ), [rows, articleMap, cells, columns, current, viewType, isFact]);
+  ), [rows, articleMap, balances, cells, columns, current, viewType, isFact]);
 
   return (
     <>
@@ -207,45 +213,23 @@ export const TableGrid: React.FC<TableGridProps> = ({
           dateRange={displayDate(period.from) + ' – ' + displayDate(period.to)}
           total={cell?.value ?? '0,00'}
           history={history}
-          onAdd={() => setAdding(true)}
+          onAdd={row.type === 'adjustments' ? undefined : () => setAdding(true)}
           onEditItem={setEditId}
           onConfirmItem={confirmOccurrence}
           onDeleteItem={id => isFact && schedules.some(item => item.id === id)
             ? deleteSchedule(id) : deleteOperation(id, planId)}
         />
       )}
-      {((adding && !credit && !deposit) || !!editing?.type) && (
-        <AddOperationModal
-          visible
-          onClose={closeForm}
-          editing={editing?.type ? editing : undefined}
+      {adding && (
+        <AddOperationModal visible onClose={closeForm} article={article} lockMode
+          initialType={credit ? 'credit' : deposit ? 'deposit' : row?.type === 'header_expense' ? 'expense' : undefined}
+          initialPayment={row?.type === 'interest'} initialIsFact={isFact} initialDate={initialDate} />
+      )}
+      {editing && editing.type !== 'adjustment' && (
+        <EditOperationModal visible onClose={closeForm} editing={editing}
           scheduleEdit={!!schedule}
-          posted={!!editing?.isFact && ('occurrenceId' in editing && !!editing.occurrenceId ||
-            schedules.some(item => item.originId === editing.id))}
-          article={article}
-          initialType={row?.type === 'header_expense' ? 'expense' : undefined}
-          lockMode
-          initialIsFact={isFact}
-          initialDate={initialDate}
-        />
-      )}
-      {editing && !editing.type && (
-        <EditOperationModal
-          visible
-          onClose={closeForm}
-          initialData={editing}
-          modeLabel={editing.isFact ? 'Факт' : getPlan(editing.planId)?.name ?? 'План не найден'}
-          articleName={articleMap.get(editing.articleId)?.name ?? ''}
-          onSave={(amount, comment) => updateOperation(editing.id, { amount, comment, planId, isFact })}
-        />
-      )}
-      {adding && credit && (
-        <LoanModal onClose={closeForm} articleId={article?.id} initialDate={initialDate}
-          initialIsFact={isFact} planId={activePlanId} />
-      )}
-      {adding && deposit && (
-        <DepositModal onClose={closeForm} articleId={article?.id} initialDate={initialDate}
-          initialIsFact={isFact} planId={activePlanId} />
+          posted={editing.isFact && ('occurrenceId' in editing && !!editing.occurrenceId ||
+            schedules.some(item => item.originId === editing.id))} />
       )}
     </>
   );

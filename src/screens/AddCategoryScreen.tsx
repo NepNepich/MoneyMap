@@ -33,7 +33,8 @@ export const AddCategoryScreen: React.FC = () => {
   const editing = articleId !== undefined;
   const article = editing ? getArticle(articleId) : undefined;
   const terms = article && 'initialKopecks' in article ? article : undefined;
-  const [activeTab, setActiveTab] = useState<TabType>(terms?.type ?? 'category');
+  const [activeTab, setActiveTab] = useState<TabType>(terms?.type ??
+    (initialCategory === 'credit' || initialCategory === 'deposit' ? initialCategory : 'category'));
   const [category, setCategory] = useState<'income' | 'expense'>(
     (article?.type ?? initialCategory) === 'expense' ? 'expense' : 'income'
   );

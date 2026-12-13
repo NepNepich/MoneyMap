@@ -1,17 +1,49 @@
 import { occurrenceDates, occurrenceId, repeats, scheduleError } from './occurrences';
 import type { Account } from '../context/AccountsContext';
-import type { Article, ArticleData } from './articles';
+import { creditsAccount, principal, validateHistory } from './operationTotals';
+import { parseRate, type Article, type ArticleData, type ArticleType } from './articles';
 import type { NotificationSettings, RecurrenceRule } from './schedule';
 import { localDateKey, parseDate } from './schedule';
 import { formatKopecks, parseAmountToKopeyks } from './money';
+import { compareBalances, staleBalances, type ReconciliationInput } from './reconciliation';
+import { checkImport, maxRows, type Mapped } from './statement';
 
-export type ActualType = 'income' | 'expense';
+export type ActualType = ArticleType;
+export type OperationKind =
+  | { type: 'income' | 'expense'; action?: never }
+  | { type: 'credit'; action: 'get' | 'pay' }
+  | { type: 'deposit'; action: 'deposit' | 'withdraw' };
+
+type Action = OperationKind['action'];
+
+export function operationKind(type: ArticleType, action?: Action): OperationKind | undefined {
+  if (type === 'credit') return action === 'get' || action === 'pay' ? { type, action } : undefined;
+  if (type === 'deposit') return action === 'deposit' || action === 'withdraw' ? { type, action } : undefined;
+  if ((type === 'income' || type === 'expense') && action === undefined) return { type };
+}
+
+function checkKind(op: NewOperation, article: Article) {
+  if (op.type !== article.type || !operationKind(op.type, op.action)) return 'Проверьте тип операции и статью';
+  if (op.action === 'pay') {
+    if (principal(op) === null) return 'Проценты не могут превышать платеж';
+  } else if (op.interestKopecks !== undefined) return 'Проценты указываются только для погашения';
+  if (op.action === 'get') {
+    if (op.rate !== undefined && parseRate(op.rate) === null) return 'Проверьте процентную ставку';
+    if (op.repaymentDate && (repeats(op.recurrence) || scheduleError(op.repaymentDate) || op.repaymentDate < op.date)) {
+      return 'Проверьте дату погашения займа';
+    }
+  } else if (op.rate !== undefined || op.repaymentDate !== undefined) return 'Проверьте условия займа';
+  return null;
+}
 
 interface OperationFields {
   articleId: string;
   amount: string;
   date: string;
   comment: string;
+  interestKopecks?: number;
+  rate?: string;
+  repaymentDate?: string;
   recurrence?: RecurrenceRule;
   notifications?: NotificationSettings;
 }
@@ -23,39 +55,43 @@ export interface FinancialPlan {
 
 export const mainPlanId = 'main';
 
-export type PlannedOperation = OperationFields & {
+export type PlannedOperation = OperationFields & OperationKind & {
   isFact: false;
   planId: string;
-  type: ActualType;
   accountId?: never;
-  action?: never;
 };
 
-export type ActualOperation = OperationFields & {
+export type ActualOperation = OperationFields & OperationKind & {
   isFact: true;
   planId?: never;
-  type: ActualType;
   accountId: string;
+};
+
+export type NewOperation = ActualOperation | PlannedOperation;
+type Adjustment = {
+  type: 'adjustment';
+  isFact: true;
+  batchId: string;
+  accountId: string;
+  articleId: 'adjustments';
+  amount: string;
+  date: string;
+  comment: string;
+  beforeKopecks: number;
+  afterKopecks: number;
   action?: never;
+  planId?: never;
+  recurrence?: never;
+  notifications?: never;
+  repaymentDate?: never;
+  interestKopecks?: never;
+  rate?: never;
 };
-
-type SpecialOperation = OperationFields & (
-  | { isFact: true; planId?: never }
-  | { isFact: false; planId: string }
-) & {
-  type?: never;
-  accountId?: never;
-  action: 'get' | 'pay' | 'deposit' | 'withdraw';
-  rate?: string;
-  repaymentDate?: string;
-  regularity?: string;
-};
-
-export type NewOperation = ActualOperation | PlannedOperation | SpecialOperation;
-export type Operation = NewOperation & { id: string; occurrenceId?: string };
+export type Operation = (NewOperation | Adjustment) & { id: string; occurrenceId?: string; importId?: string };
 export type Schedule = ActualOperation & { id: string; confirmed: string[]; originId?: string };
 
-interface Snapshot {
+export interface Snapshot {
+  accountRevision: number;
   plans: FinancialPlan[];
   activePlanId: string;
   accounts: Account[];
@@ -80,17 +116,89 @@ const overflow = 'Сумма слишком велика для точного �
 const missingPlan = 'План не найден. Выберите существующий план';
 const wrongMode = 'Операция не относится к выбранному режиму или плану';
 
-// Один снимок на экземпляр провайдера. Проверяем всю запись до публикации изменений.
-export function createFinance(initialArticles: Article[]) {
-  let state: Snapshot = {
-    accounts: [], operations: [], schedules: [], articles: initialArticles,
+export interface FinanceStorage {
+  read(): string | null;
+  write(value: string): void;
+}
+
+function restore(value: string) {
+  const { version, state, nextId }: { version: number; state: Snapshot; nextId: number } = JSON.parse(value);
+  const invalid = new Error('Повреждены данные MoneyMap');
+  // Снимки до появления сверки не содержали номера версии счетов.
+  state.accountRevision ??= 0;
+  if (!Number.isSafeInteger(state.accountRevision) || state.accountRevision < 0) throw invalid;
+  if (version !== 1 || !Number.isSafeInteger(nextId) || nextId < 1 ||
+      ![state.accounts, state.articles, state.operations, state.schedules, state.plans].every(Array.isArray) ||
+      !safeBalances(state.accounts) || !state.plans.some(p => p.id === state.activePlanId)) throw invalid;
+  const ids = new Set<string>();
+  for (const list of [state.accounts, state.articles, state.operations, state.schedules, state.plans]) {
+    for (const item of list) {
+      const generated = /^(?:account|article|operation|series|plan)-(\d+)$/.exec(item.id);
+      if (!item.id || ids.has(item.id) || (generated && Number(generated[1]) >= nextId)) throw invalid;
+      ids.add(item.id);
+    }
+  }
+  const articles = new Map(state.articles.map(a => [a.id, a]));
+  const corrections = new Set<string>();
+  const imported = new Set<string>();
+  for (const op of [...state.operations, ...state.schedules]) {
+    if ('importId' in op && op.importId) {
+      if (!op.isFact || typeof op.importId !== 'string' || imported.has(op.importId)) throw invalid;
+      imported.add(op.importId);
+    }
+    if (op.type === 'adjustment') {
+      const key = op.batchId + '/' + op.accountId;
+      const batch = /^reconciliation-(\d+)$/.exec(op.batchId);
+      const delta = op.afterKopecks - op.beforeKopecks;
+      if (op.isFact !== true || op.planId !== undefined || op.action !== undefined || op.recurrence || op.notifications ||
+          !batch || Number(batch[1]) >= state.accountRevision || !op.comment ||
+          op.articleId !== 'adjustments' || corrections.has(key) || scheduleError(op.date) ||
+          !state.accounts.some(a => a.id === op.accountId) || !delta ||
+          ![op.beforeKopecks, op.afterKopecks, delta].every(Number.isSafeInteger) ||
+          parseAmountToKopeyks(op.amount) !== delta) throw invalid;
+      corrections.add(key);
+      continue;
+    }
+    const article = articles.get(op.articleId);
+    if (!article || checkKind(op, article) || scheduleError(op.date, op.recurrence, op.notifications) ||
+        (parseAmountToKopeyks(op.amount) ?? 0) <= 0) throw invalid;
+    if (op.isFact === true) {
+      if (op.planId !== undefined || !state.accounts.some(a => a.id === op.accountId)) throw invalid;
+    } else if (op.isFact !== false || op.accountId !== undefined || !state.plans.some(p => p.id === op.planId)) throw invalid;
+  }
+  for (const series of state.schedules) {
+    if (!series.isFact || !repeats(series.recurrence) || !Array.isArray(series.confirmed)) throw invalid;
+  }
+  for (const article of state.articles) {
+    if ((article.type === 'credit' || article.type === 'deposit') &&
+        (!Number.isSafeInteger(article.initialKopecks) || parseRate(article.rate) === null ||
+          validateHistory(article, state.operations))) throw invalid;
+  }
+  return { state, nextId };
+}
+
+// Снимок уже содержит проведенные остатки. При запуске операции второй раз не применяются.
+export function createFinance(initialArticles: Article[], storage?: FinanceStorage) {
+  const raw = storage?.read();
+  const saved = raw == null ? undefined : restore(raw);
+  let state: Snapshot = saved?.state ?? {
+    accountRevision: 0, accounts: [], operations: [], schedules: [], articles: initialArticles,
     plans: [{ id: mainPlanId, name: 'Основной план' }], activePlanId: mainPlanId,
   };
   const listeners = new Set<() => void>();
-  let nextId = 1;
+  let nextId = saved?.nextId ?? 1;
 
   function commit(changes: Partial<Snapshot>) {
-    state = { ...state, ...changes };
+    const candidate = { ...state, ...changes };
+    if (candidate.accounts.length !== state.accounts.length ||
+        candidate.accounts.some((account, i) => account !== state.accounts[i])) candidate.accountRevision++;
+    if (!Number.isSafeInteger(candidate.accountRevision)) return 'Не удалось обновить версию счетов';
+    try {
+      storage?.write(JSON.stringify({ version: 1, state: candidate, nextId }));
+    } catch {
+      return 'Не удалось сохранить данные. Проверьте свободное место и доступ к хранилищу. Если открыта другая вкладка, обновите страницу.';
+    }
+    state = candidate;
     listeners.forEach(notify => notify());
     return null;
   }
@@ -138,7 +246,58 @@ export function createFinance(initialArticles: Article[]) {
     return commit({ accounts });
   }
 
+  function reconcileAccounts(revision: number, input: ReconciliationInput[]) {
+    if (revision !== state.accountRevision) return staleBalances;
+    const result = compareBalances(state.accounts, input);
+    if (typeof result === 'string') return result;
+    if (result.difference === null) return 'Проверьте фактические остатки';
+    if (!result.count) return 'Все остатки совпадают';
+
+    const date = localDateKey(new Date());
+    const batchId = `reconciliation-${revision}`;
+    const adjustments: Operation[] = [];
+    const accounts = result.rows.map(({ account, delta, value }) => {
+      if (!delta || value === null) return account;
+      adjustments.push({
+        type: 'adjustment', id: `operation-${nextId++}`, batchId,
+        accountId: account.id, articleId: 'adjustments', isFact: true,
+        date, comment: 'Сверка баланса', amount: formatKopecks(delta),
+        beforeKopecks: account.balanceKopecks, afterKopecks: value,
+      });
+      return { ...account, balanceKopecks: value };
+    });
+    if (!safeBalances(accounts)) return overflow;
+    return commit({ accounts, operations: [...state.operations, ...adjustments] });
+  }
+
+  function importOperations(revision: number, rows: Mapped[]) {
+    if (revision !== state.accountRevision) return 'Счета изменились. Проверьте выписку заново';
+    if (!rows.length || rows.length > maxRows) return 'Проверьте количество выбранных операций';
+    const checked = checkImport(rows, state.accounts, state.articles, state.operations);
+    const accounts = state.accounts.map(account => ({ ...account }));
+    const byId = new Map(accounts.map(account => [account.id, account]));
+    const batch: Operation[] = [];
+    for (const { row, importId, blocked, possible } of checked) {
+      if (blocked) return blocked;
+      if (possible && !row.reviewed) return 'Проверьте возможные дубликаты';
+      const account = byId.get(row.accountId);
+      const amount = parseAmountToKopeyks(row.amount);
+      if (!row.type || !account || !amount) return 'Проверьте данные операции';
+      const op: Operation = {
+        id: `operation-${nextId++}`, importId, type: row.type, isFact: true,
+        accountId: account.id, articleId: row.articleId, date: row.date,
+        amount: row.amount, comment: row.description,
+      };
+      account.balanceKopecks += creditsAccount(op) ? amount : -amount;
+      if (!Number.isSafeInteger(account.balanceKopecks)) return overflow;
+      batch.push(op);
+    }
+    if (!safeBalances(accounts)) return overflow;
+    return commit({ accounts, operations: [...state.operations, ...batch] });
+  }
+
   function saveArticle(data: ArticleData, id?: string) {
+    if (!data.name.trim()) return 'Введите название статьи';
     if (id !== undefined) {
       const current = state.articles.find(item => item.id === id);
       if (!current) return 'Статья не найдена';
@@ -149,6 +308,13 @@ export function createFinance(initialArticles: Article[]) {
       return 'Статья этого типа с таким названием уже существует';
     }
     const article = { ...data, id: id ?? `article-${nextId++}` };
+    if (article.type === 'credit' || article.type === 'deposit') {
+      if (!Number.isSafeInteger(article.initialKopecks)) return 'Проверьте начальную сумму';
+      if (article.type === 'credit' && article.date && !parseDate(article.date)) return 'Проверьте дату получения';
+      if (parseRate(article.rate) === null) return 'Проверьте процентную ставку';
+      const problem = validateHistory(article, state.operations);
+      if (problem) return problem;
+    }
     return commit({ articles: id === undefined ? [...state.articles, article]
       : state.articles.map(item => item.id === id ? article : item) });
   }
@@ -163,6 +329,7 @@ export function createFinance(initialArticles: Article[]) {
 
   // Снимаем старое движение и применяем новое до единственной публикации состояния.
   function changeOperation(previous: Operation | null, next: Operation | null, schedules = state.schedules) {
+    if (previous?.type === 'adjustment' || next?.type === 'adjustment') return 'Корректировки доступны только через сверку';
     const operation = next ?? previous;
     if (!operation) return 'Операция не найдена';
     if (next) {
@@ -181,47 +348,41 @@ export function createFinance(initialArticles: Article[]) {
       if (operation.accountId !== undefined) return wrongMode;
     } else if (operation.isFact !== true || operation.planId !== undefined) return wrongMode;
 
-    if (next?.type) {
+    if (next) {
       const problem = scheduleError(next.date, next.recurrence, next.notifications);
       if (problem) return problem;
     }
     let accounts = state.accounts;
-    if (article.type === 'income' || article.type === 'expense') {
-      if (operation.type !== article.type || operation.action !== undefined) {
-        return 'Тип операции не соответствует категории';
-      }
-      if (operation.isFact) {
-        const account = accounts.find(item => item.id === operation.accountId);
-        if (!account) return 'Счет не найден. Выберите другой счет';
-        if (next?.type && next.isFact && repeats(next.recurrence)) {
-          if (previous && (previous.occurrenceId || state.schedules.some(item => item.originId === previous.id))) {
-            return 'У этой операции уже есть расписание. Измените серию через таблицу.';
-          }
-          // Включение повторения на уже проведенной записи оставляет саму запись без изменений.
-          const series: Schedule = {
-            ...next, id: `series-${nextId++}`, amount: formatKopecks(after),
-            originId: previous?.id, confirmed: previous ? [previous.date] : [],
-          };
-          const operations = previous ? state.operations.map(item => item.id === previous.id
-            ? { ...item, notifications: undefined } : item) : state.operations;
-          return commit({ schedules: [...schedules, series], operations });
+    const invalid = checkKind(operation, article);
+    if (invalid) return invalid;
+    if (operation.isFact) {
+      const account = accounts.find(item => item.id === operation.accountId);
+      if (!account) return 'Счет не найден. Выберите другой счет';
+      if (next?.isFact && repeats(next.recurrence)) {
+        if (previous && (previous.occurrenceId || state.schedules.some(item => item.originId === previous.id))) {
+          return 'У этой операции уже есть расписание. Измените серию через таблицу.';
         }
-        const oldMovement = previous?.type === 'expense' ? -before : before;
-        const newMovement = next?.type === 'expense' ? -after : after;
-        accounts = accounts.map(item => {
-          const remove = item.id === previous?.accountId ? oldMovement : 0;
-          const apply = item.id === next?.accountId ? newMovement : 0;
-          if (remove === apply) return item;
-          const restored = item.balanceKopecks - remove;
-          return { ...item, balanceKopecks: Number.isSafeInteger(restored) ? restored + apply : NaN };
-        });
-        if (!safeBalances(accounts)) return overflow;
+        // Включение повторения на уже проведенной записи оставляет саму запись без изменений.
+        const series: Schedule & { importId?: string } = {
+          ...next, id: `series-${nextId++}`, amount: formatKopecks(after),
+          originId: previous?.id, confirmed: previous ? [previous.date] : [],
+        };
+        // Идентификатор выписки принадлежит только исходной проведенной операции.
+        delete series.importId;
+        const operations = previous ? state.operations.map(item => item.id === previous.id
+          ? { ...item, notifications: undefined } : item) : state.operations;
+        return commit({ schedules: [...schedules, series], operations });
       }
-    } else {
-      const validAction = article.type === 'credit'
-        ? operation.action === 'get' || operation.action === 'pay'
-        : operation.action === 'deposit' || operation.action === 'withdraw';
-      if (!validAction || operation.accountId !== undefined) return 'Тип операции не соответствует статье';
+      const oldMovement = previous && creditsAccount(previous) ? before : -before;
+      const newMovement = next && creditsAccount(next) ? after : -after;
+      accounts = accounts.map(item => {
+        const remove = item.id === previous?.accountId ? oldMovement : 0;
+        const apply = item.id === next?.accountId ? newMovement : 0;
+        if (remove === apply) return item;
+        const restored = item.balanceKopecks - remove;
+        return { ...item, balanceKopecks: Number.isSafeInteger(restored) ? restored + apply : NaN };
+      });
+      if (!safeBalances(accounts)) return overflow;
     }
 
     let operations = state.operations;
@@ -232,6 +393,14 @@ export function createFinance(initialArticles: Article[]) {
     } else {
       operations = operations.filter(item => item.id !== operation.id);
     }
+    if (operation.isFact && (previous?.action || next?.action)) {
+      const affected = new Set([previous?.articleId, next?.articleId]);
+      for (const item of state.articles) {
+        if (!affected.has(item.id)) continue;
+        const problem = validateHistory(item, operations);
+        if (problem) return problem;
+      }
+    }
     return commit({ accounts, operations, schedules });
   }
 
@@ -241,27 +410,32 @@ export function createFinance(initialArticles: Article[]) {
 
   function updateOperation(id: string, changes: Pick<Operation, 'amount' | 'comment'> &
     Partial<Pick<ActualOperation, 'type' | 'articleId' | 'accountId' | 'date'>> &
-    Partial<Pick<PlannedOperation, 'recurrence' | 'notifications'>> & { planId?: string; isFact?: boolean }) {
+    Partial<Pick<NewOperation, 'recurrence' | 'notifications' | 'action' | 'rate' | 'repaymentDate' | 'interestKopecks'>> & { planId?: string; isFact?: boolean }) {
     const previous = state.operations.find(item => item.id === id);
     if (!previous) return 'Операция не найдена';
+    if (previous.type === 'adjustment') return 'Для исправления остатка выполните новую сверку';
     if (previous.planId !== changes.planId ||
         (changes.isFact !== undefined && changes.isFact !== previous.isFact) ||
         (!previous.isFact && changes.accountId !== undefined)) return wrongMode;
     const { amount, comment } = changes;
-    if (previous.type === undefined) {
-      return changeOperation(previous, { ...previous, amount, comment });
-    }
+    const type = changes.type ?? previous.type;
+    const kind = operationKind(type, changes.action ?? (type === previous.type ? previous.action : undefined));
+    if (!kind) return 'Проверьте действие операции';
     const fields = {
-      amount, comment, type: changes.type ?? previous.type,
+      ...kind, amount, comment,
       articleId: changes.articleId ?? previous.articleId,
       date: changes.date ?? previous.date,
+      interestKopecks: kind.action === 'pay' ? changes.interestKopecks ?? previous.interestKopecks : undefined,
+      rate: kind.action === 'get' ? changes.rate ?? previous.rate : undefined,
+      repaymentDate: kind.action === 'get' ? ('repaymentDate' in changes ? changes.repaymentDate : previous.repaymentDate) : undefined,
     };
     const recurrence = changes.recurrence ?? previous.recurrence;
     const stopped = repeats(previous.recurrence) && !repeats(recurrence);
     const notifications = stopped ? undefined : changes.notifications ?? previous.notifications;
+    const base = { ...fields, recurrence, notifications, id, occurrenceId: previous.occurrenceId, importId: previous.importId };
     return changeOperation(previous, previous.isFact
-      ? { ...previous, ...fields, recurrence, notifications, accountId: changes.accountId ?? previous.accountId }
-      : { ...previous, ...fields, recurrence, notifications });
+      ? { ...base, isFact: true, accountId: changes.accountId ?? previous.accountId }
+      : { ...base, isFact: false, planId: previous.planId });
   }
 
   function updateSchedule(id: string, input: ActualOperation) {
@@ -274,7 +448,10 @@ export function createFinance(initialArticles: Article[]) {
     const amount = parseAmountToKopeyks(input.amount);
     if (!amount || amount < 0) return 'Введите положительную сумму';
     if (!state.accounts.some(account => account.id === input.accountId)) return 'Счет не найден';
-    if (!state.articles.some(a => a.id === input.articleId && a.type === input.type)) return 'Проверьте статью';
+    const article = state.articles.find(a => a.id === input.articleId);
+    if (!article) return 'Проверьте статью';
+    const invalid = checkKind(input, article);
+    if (invalid) return invalid;
     const updated = { ...input, id, amount: formatKopecks(amount), confirmed: current.confirmed, originId: current.originId };
     return commit({ schedules: state.schedules.map(item => item.id === id ? updated : item) });
   }
@@ -293,9 +470,8 @@ export function createFinance(initialArticles: Article[]) {
     if (series.confirmed.includes(date) || state.operations.some(op => op.occurrenceId === key)) {
       return 'Событие уже проведено';
     }
-    const { type, accountId, articleId, amount, comment } = series;
-    const posted: Operation = { type, accountId, articleId, amount, comment, date, isFact: true,
-      id: `operation-${nextId++}`, occurrenceId: key };
+    const { confirmed, originId, recurrence, notifications, ...payment } = series;
+    const posted: Operation = { ...payment, date, id: `operation-${nextId++}`, occurrenceId: key };
     const schedules = state.schedules.map(item => item.id === id
       ? { ...item, confirmed: [...item.confirmed, date] } : item);
     return changeOperation(null, posted, schedules);
@@ -318,6 +494,6 @@ export function createFinance(initialArticles: Article[]) {
     },
     updateSchedule, deleteSchedule, confirmOccurrence,
     getPlan, selectPlan, savePlan, deletePlan,
-    saveAccount, saveArticle, deleteArticle, addOperation, updateOperation, deleteOperation,
+    saveAccount, reconcileAccounts, importOperations, saveArticle, deleteArticle, addOperation, updateOperation, deleteOperation,
   };
 }

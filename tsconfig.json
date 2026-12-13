@@ -1,7 +1,10 @@
 {
   "extends": "expo/tsconfig.base.json",
   "compilerOptions": {
-    "strict": true
+    "strict": true,
+    "paths": {
+      "expo-file-system": ["./node_modules/expo-file-system", "./node_modules/expo/node_modules/expo-file-system"]
+    }
   },
   "include": [
     "**/*.ts",

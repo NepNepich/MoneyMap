@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Pressable, Text, View } from 'react-native';
+import { financeStorage } from '../utils/financeStorage';
 import { syncNotifications } from '../utils/localNotifications';
 import { createFinance } from '../utils/finance';
 import type { Article } from '../utils/articles';
@@ -8,7 +9,6 @@ export type { Operation, NewOperation } from '../utils/finance';
 
 const initialArticles: Article[] = [
   { id: '2', name: 'Подработка', type: 'income' },
-  { id: '3', name: 'Взятие займа', type: 'income' },
   { id: '6', name: 'Еда', type: 'expense' },
   { id: '7', name: 'Транспорт', type: 'expense' },
   { id: '8', name: 'Аренда', type: 'expense' },
@@ -39,10 +39,30 @@ export const toIsoDate = (
   ].join('-');
 };
 
-export const OperationsProvider: React.FC<{
-  children: React.ReactNode;
-}> = ({ children }) => {
-  const [finance] = useState(() => createFinance(initialArticles));
+function openFinance() {
+  try {
+    return createFinance(initialArticles, financeStorage);
+  } catch {
+    return null;
+  }
+}
+
+export function OperationsProvider({ children }: { children: React.ReactNode }) {
+  const [finance, setFinance] = useState(openFinance);
+  if (!finance) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', padding: 28, gap: 16 }}>
+        <Text>Не удалось прочитать данные MoneyMap. Чтобы сохранить историю, запись приостановлена.</Text>
+        <Pressable accessibilityRole="button" onPress={() => setFinance(openFinance())}>
+          <Text style={{ color: '#116F63' }}>Повторить загрузку</Text>
+        </Pressable>
+      </View>
+    );
+  }
+  return <FinanceProvider finance={finance}>{children}</FinanceProvider>;
+}
+
+function FinanceProvider({ finance, children }: { finance: Finance; children: React.ReactNode }) {
   const { getSnapshot, subscribe, ...actions } = finance;
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const { operations, schedules } = snapshot;
@@ -67,7 +87,7 @@ export const OperationsProvider: React.FC<{
       {children}
     </OperationsContext.Provider>
   );
-};
+}
 
 export const useOperations = () => {
   const context = useContext(OperationsContext);

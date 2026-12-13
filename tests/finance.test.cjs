@@ -10,15 +10,163 @@ const hooks = registerHooks({
   },
 });
 const { createFinance, accountTotal } = require('../src/utils/finance.ts');
-const { periodTotal, operationsInPeriod } = require('../src/utils/operationTotals.ts');
+const { parseStatement, checkImport } = require('../src/utils/statement.ts');
+const { exportData } = require('../src/utils/dataExport.ts');
+const { reconciliationRows, compareBalances, staleBalances } = require('../src/utils/reconciliation.ts');
+const { periodTotal, operationsInPeriod, articleBalance, currentBalances } = require('../src/utils/operationTotals.ts');
 const { tablePeriods, tableCells, planSummary } = require('../src/utils/table.ts');
 const { getTableRows } = require('../src/utils/articles.ts');
 const { occurrenceDates, scheduleError } = require('../src/utils/occurrences.ts');
 const { remindersFor, reconcileReminders } = require('../src/utils/reminders.ts');
 hooks.deregister();
 
-function setup() {
-  const store = createFinance([]);
+const csvHeader = 'Дата;Тип;Сумма;Валюта;Описание;ID;Счет;Источник';
+const statement = (text, name = 'выписка.csv') => parseStatement('csv', name, new TextEncoder().encode(text));
+function sample(store) {
+  const { accounts, articles } = store.getSnapshot();
+  return statement([csvHeader, '15.12.2026;Доход;100,05;RUB;Зарплата;abc;А;Банк',
+    '2026-12-16;Расход;-10.15;RUB;"Кафе; ""Волна""\nчай";def;Б;Банк'].join('\r\n'))
+    .map((row, i) => ({ ...row, accountId: (accounts[i] ?? accounts[0]).id, articleId: articles[i].id }));
+}
+
+test('CSV supports BOM, quotes, multiline descriptions, separators and strict types', () => {
+  const { store } = setup();
+  const rows = sample(store);
+  assert.equal(rows[1].description, 'Кафе; "Волна"\nчай');
+  assert.deepEqual(rows.map(r => [r.date, r.amount, r.error]), [['2026-12-15','100.05',''],['2026-12-16','10.15','']]);
+  for (const delimiter of [',',';','\t']) {
+    const text = '\uFEFFdate,type,amount,currency,description\n2026-05-01,income,10.01,RUB,Оплата'.replaceAll(',', delimiter);
+    assert.equal(statement(text)[0].error, '');
+  }
+  for (const invalid of ['', 'abc', csvHeader, csvHeader + '\n"unfinished', 'PK\0', 'a'.repeat(2097153)]) {
+    assert.throws(() => statement(invalid));
+  }
+  assert.throws(() => statement(csvHeader, 'данные.xlsx'));
+  assert.throws(() => parseStatement('csv','данные.csv', Uint8Array.of(255,255)));
+  assert.throws(() => statement(csvHeader + '\n' + '2026-12-12;Доход;100;RUB;Тест;;;\n'.repeat(5001)));
+});
+
+test('invalid lines, credit, transfer and deposit are blocked while valid lines stay selectable', () => {
+  const { store } = setup();
+  const [good] = sample(store);
+  for (const line of ['31.02.2026;Доход;10;RUB', '01.02.2026;Доход;0;RUB','01.02.2026;Расход;10;EUR',
+    '01.02.2026;Перевод;10;RUB','01.02.2026;Депозит;10;RUB','01.02.2026;Кредит;10;RUB']) {
+    const [bad] = statement(csvHeader + '\n' + line + ';Текст;;;');
+    assert.ok(bad.error);
+    const before = store.getSnapshot();
+    assert.ok(store.importOperations(before.accountRevision, [good, { ...bad, articleId:good.articleId, accountId:good.accountId }]));
+    assert.equal(store.getSnapshot(), before);
+  }
+});
+
+test('preview does not mutate, atomic multi-account import survives restart and stays editable', () => {
+  let raw = null;
+  const storage = { read: () => raw, write: value => { raw = value; } };
+  const { store } = setup(storage);
+  store.saveAccount({ title:'Вторая', subtitle:'', balanceKopecks:3000 });
+  const before = store.getSnapshot();
+  const rows = sample(store);
+  const checked = checkImport(rows, before.accounts, before.articles, before.operations);
+  assert.ok(checked.every(i => !i.blocked));
+  assert.equal(store.getSnapshot(), before);
+  let commits = 0;
+  store.subscribe(() => commits++);
+  assert.equal(store.importOperations(before.accountRevision, rows), null);
+  assert.ok(store.importOperations(before.accountRevision, rows));
+  assert.equal(commits, 1);
+  const restored = createFinance([], storage);
+  const after = restored.getSnapshot();
+  assert.deepEqual(after.accounts.map(a => a.balanceKopecks), [1010005,1985]);
+  assert.ok(restored.importOperations(after.accountRevision, rows));
+  for (const view of ['Неделя','Месяц','Квартал']) {
+    assert.equal(grid(restored, view, new Date(2026,11,15))('balance').value, '89,90');
+  }
+  assert.equal(restored.updateOperation(after.operations[0].id, { amount:'1',comment:'Правка' }), null);
+  assert.ok(restored.importOperations(restored.getSnapshot().accountRevision, [rows[0]]));
+  assert.equal(restored.deleteOperation(after.operations[1].id), null);
+  assert.equal(restored.getSnapshot().accounts[1].balanceKopecks, 3000);
+});
+
+test('stable IDs are scoped to source, possible matches need individual review', () => {
+  const { store, income } = setup();
+  const [one] = sample(store);
+  const before = store.getSnapshot();
+  const inspect = input => checkImport(input, before.accounts, before.articles, store.getSnapshot().operations);
+  assert.ok(inspect([one,one])[1].duplicate);
+  assert.ok(!inspect([one,{ ...one, namespace:'Другой' }])[1].duplicate);
+  assert.ok(store.importOperations(before.accountRevision, [one,one]));
+  assert.equal(store.getSnapshot(), before);
+  const anonymous = { ...one, sourceId:'' };
+  assert.ok(inspect([anonymous,anonymous])[1].possible);
+  store.addOperation({ ...income, amount:one.amount, comment:one.description });
+  const revision = store.getSnapshot().accountRevision;
+  assert.ok(inspect([anonymous])[0].possible);
+  assert.ok(store.importOperations(revision, [anonymous]));
+  assert.equal(store.importOperations(revision, [{ ...anonymous, reviewed:true }]), null);
+});
+
+test('5000 statement rows publish one update and persist exactly once', () => {
+  let writes = 0;
+  const { store, income } = setup({ read:()=>null,write:()=>{ writes++; } });
+  const text = Array.from({length:5000}, (_,i) => '2026-03-05;Доход;0,01;RUB;Строка ' + i + ';' + i + ';А;Источник');
+  const rows = statement([csvHeader,...text].join('\n')).map(row => ({
+    ...row, accountId:income.accountId, articleId:income.articleId,
+  }));
+  const before = writes;
+  let events = 0;
+  store.subscribe(() => events++);
+  assert.equal(store.importOperations(store.getSnapshot().accountRevision, rows), null);
+  assert.equal(writes, before + 1);
+  assert.equal(events, 1);
+  assert.equal(accountTotal(store.getSnapshot().accounts), 1005000);
+  assert.ok(store.importOperations(store.getSnapshot().accountRevision, rows));
+  assert.equal(writes, before + 1);
+});
+
+test('invalid mapping or failed storage rolls back the full import, then retry succeeds', () => {
+  let fail = false;
+  const { store } = setup({ read:()=>null,write:()=>{ if (fail) throw Error('full'); } });
+  const [a,b] = sample(store);
+  const before = store.getSnapshot();
+  for (const patch of [{ accountId:'deleted' }, { articleId:a.articleId }, {articleId:''}, { currency:'USD' }]) {
+    assert.ok(store.importOperations(before.accountRevision, [a,{...b,...patch}]));
+    assert.equal(store.getSnapshot(), before);
+  }
+  fail = true;
+  assert.match(store.importOperations(before.accountRevision, [a,b]), /сохранить/);
+  assert.equal(store.getSnapshot(), before);
+  fail = false;
+  assert.equal(store.importOperations(before.accountRevision, [a,b]), null);
+  assert.equal(store.getSnapshot().operations.length, 2);
+});
+
+test('CSV and Excel preserve Russian text, amounts, quotes and year, plans stay separate', () => {
+  const { store, income, expense } = setup();
+  store.addOperation({ ...income, amount:'17.05', comment:'=1+1;"Текст"\nвторая строка' });
+  store.addOperation({ ...expense, date:'2025-12-31', comment:'Другой год' });
+  store.addOperation({ ...planned(income, 'main'), comment:'Будущее', recurrence:monthly });
+  const output = (kind, format, year = 2026) => exportData(store.getSnapshot(),year,kind,format,'main').bytes;
+  const decode = bytes => new TextDecoder().decode(bytes);
+  const csv = output('facts','CSV');
+  assert.deepEqual([...csv.slice(0,3)],[239,187,191]);
+  const [row] = parseStatement('csv','экспорт.csv',csv);
+  assert.equal(row.description, '\'=1+1;"Текст"\nвторая строка');
+  assert.equal(row.amount,'17.05');
+  assert.equal(row.category,'Зарплата');
+  assert.doesNotMatch(decode(csv), /Будущее|Другой год/);
+  assert.match(decode(output('table','CSV')), /17,05/);
+  const plannedCsv = output('plan','CSV',2027);
+  assert.equal(parseStatement('csv','план.csv',plannedCsv).filter(r => r.error).length,12);
+  assert.throws(() => output('facts','CSV',2024), /нет операций/);
+  const book = output('facts','XLSX');
+  assert.deepEqual([...book.slice(0,4)], [80,75,3,4]);
+  assert.match(decode(book), /Финансовая таблица/);
+  assert.doesNotMatch(decode(book), /<f>|Будущее|Другой год/);
+  assert.match(decode(book), /<v>17.05<\/v>/);
+});
+
+function setup(storage) {
+  const store = createFinance([], storage);
   store.saveAccount({ title: 'Основная карта', subtitle: '', balanceKopecks: 1000000 });
   store.saveArticle({ name: 'Зарплата', type: 'income' });
   store.saveArticle({ name: 'Продукты', type: 'expense' });
@@ -106,11 +254,157 @@ test('table groups the last day of a previous month by local week, month and qua
 
 function grid(store, view = 'Месяц', anchor = new Date(2026, 10, 30), fact = true) {
   const { articles, operations } = store.getSnapshot();
-  const rows = getTableRows(articles);
+  const rows = getTableRows(articles, fact && operations.some(op => op.type === 'adjustment'));
   const cells = tableCells(rows, tablePeriods(anchor, view), operations, store.getSnapshot().activePlanId, fact,
     store.getSnapshot().schedules);
   return (key, index = 0) => cells[index].get(rows.find(r => r.type === key)?.id ?? key);
 }
+
+function reconciliation(balances, values, storage) {
+  const store = createFinance([], storage);
+  balances.forEach((balanceKopecks, i) => {
+    assert.equal(store.saveAccount({ title: 'Карта ' + i, subtitle: '', balanceKopecks }), null);
+  });
+  const before = store.getSnapshot();
+  const rows = reconciliationRows(before.accounts, new Map(before.accounts.map((a, i) => [a.id, values[i]])));
+  const confirm = () => store.reconcileAccounts(before.accountRevision, rows);
+  return { store, before, rows, confirm };
+}
+
+test('reconciliation preview and cancellation are read-only, matching accounts create no history', () => {
+  const { store, before, rows, confirm } = reconciliation([1000000, 0], ['10000', '0,00']);
+  assert.equal(compareBalances(before.accounts, rows).count, 0);
+  assert.ok(confirm());
+  rows[0].actual = '9000';
+  assert.equal(compareBalances(before.accounts, rows).difference, -100000);
+  assert.equal(store.getSnapshot(), before);
+});
+
+test('shortage, surplus, negative balances and cents use signed adjustments', () => {
+  for (const [balance, text, delta] of [[1500000,'14500',-50000], [800000,'8300',30000],
+    [10,'0.30',20], [-1,'-0,05',-4], [0,'-1 000,01',-100001]]) {
+    const { store, before, rows, confirm } = reconciliation([balance], [text]);
+    assert.equal(compareBalances(before.accounts, rows).difference, delta);
+    assert.equal(confirm(), null);
+    const { accounts, operations } = store.getSnapshot();
+    assert.equal(accounts[0].balanceKopecks, balance + delta);
+    assert.equal(operations.length, 1);
+    const [op] = operations;
+    assert.equal(op.type, 'adjustment');
+    assert.equal(op.accountId, accounts[0].id);
+    assert.equal(op.beforeKopecks, balance);
+    assert.equal(op.afterKopecks, balance + delta);
+    assert.ok(op.comment && op.batchId && op.date);
+    assert.ok(store.deleteOperation(op.id));
+    assert.ok(store.updateOperation(op.id, { amount: '1', comment: '' }));
+    assert.ok(store.addOperation(op));
+    assert.equal(store.getSnapshot().operations.length, 1);
+  }
+});
+
+test('three accounts commit together in any input order, repeated confirmation is rejected', () => {
+  const { store, before, rows, confirm } = reconciliation([3000000,500000,1000000], ['29500','5000','10200']);
+  rows.reverse();
+  const result = compareBalances(before.accounts, rows);
+  assert.deepEqual([result.expectedTotal, result.actualTotal, result.difference], [4500000,4470000,-30000]);
+  const events = [];
+  store.subscribe(() => events.push(store.getSnapshot()));
+  assert.equal(confirm(), null);
+  assert.equal(confirm(), staleBalances);
+  assert.equal(events.length, 1);
+  const { operations, accounts } = events[0];
+  assert.deepEqual(accounts.map(a => a.balanceKopecks), [2950000,500000,1020000]);
+  assert.deepEqual(operations.map(op => op.amount), ['-500.00','200.00']);
+  assert.equal(new Set(operations.map(op => op.batchId)).size, 1);
+  assert.equal(new Set(operations.map(op => op.id)).size, 2);
+});
+
+test('opposite corrections are retained even when the total matches', () => {
+  const { store, before, rows, confirm } = reconciliation([100,200], ['2','1']);
+  const result = compareBalances(before.accounts, rows);
+  assert.equal(result.count, 2);
+  assert.equal(result.difference, 0);
+  assert.equal(confirm(), null);
+  assert.equal(store.getSnapshot().operations.length, 2);
+});
+
+test('stale revision is rejected even when later operations restore the original balance', () => {
+  const { store, income } = setup();
+  const before = store.getSnapshot();
+  const rows = reconciliationRows(before.accounts, new Map([[income.accountId, '2000']]));
+  store.addOperation(income);
+  const after = store.getSnapshot();
+  assert.equal(store.reconcileAccounts(before.accountRevision, rows), staleBalances);
+  assert.equal(store.reconcileAccounts(after.accountRevision, rows), staleBalances);
+  assert.equal(store.getSnapshot(), after);
+  store.deleteOperation(after.operations[0].id);
+  assert.equal(store.reconcileAccounts(before.accountRevision, rows), staleBalances);
+  assert.equal(rows[0].actual, '2000');
+});
+
+test('invalid inputs, missing, duplicate or unsupported accounts cannot partially post', () => {
+  assert.ok(reconciliation([], []).confirm());
+  for (const value of ['', '-', '0,', '1.001', '5x', '99999999999999999']) {
+    const { store, before, confirm } = reconciliation([500, 300], ['2', value]);
+    assert.ok(confirm());
+    assert.equal(store.getSnapshot(), before);
+  }
+  const { store, before, rows } = reconciliation([500, 300], ['2', '1']);
+  for (const input of [[rows[0]], [rows[0],rows[0]], [rows[0],{...rows[1],accountId:'missing'}]]) {
+    assert.ok(store.reconcileAccounts(before.accountRevision, input));
+  }
+  assert.equal(store.getSnapshot(), before);
+  assert.equal(typeof compareBalances(before.accounts.map(a => ({...a,currency:'USD'})), rows), 'string');
+  assert.ok(reconciliation([Number.MAX_SAFE_INTEGER], ['-1']).confirm());
+});
+
+test('failed batch can retry and restart without replay even from a legacy snapshot', () => {
+  let raw = null;
+  let fail = false;
+  const storage = { read: () => raw, write: value => {
+    if (fail) throw Error('disk');
+    raw = value;
+  } };
+  const { before, store, rows, confirm } = reconciliation([500, 300], ['2','4'], storage);
+  const legacy = JSON.parse(raw);
+  delete legacy.state.accountRevision;
+  raw = JSON.stringify(legacy);
+  assert.equal(createFinance([], storage).getSnapshot().accountRevision, 0);
+  const original = raw;
+  fail = true;
+  assert.match(confirm(), /сохранить/);
+  assert.equal(store.getSnapshot(), before);
+  assert.equal(raw, original);
+  fail = false;
+  assert.equal(confirm(), null);
+  const reopened = createFinance([], storage);
+  assert.deepEqual(reopened.getSnapshot(), store.getSnapshot());
+  assert.equal(reopened.reconcileAccounts(before.accountRevision, rows), staleBalances);
+  assert.equal(accountTotal(reopened.getSnapshot().accounts), 600);
+  const corrupt = JSON.parse(raw);
+  corrupt.state.operations[0].amount = '999';
+  raw = JSON.stringify(corrupt);
+  assert.throws(() => createFinance([], storage));
+});
+
+test('only the factual adjustment row changes across all periods, plans and contracts stay intact', () => {
+  const { store, state, loan, deposit } = transfers();
+  store.addOperation(loan);
+  store.addOperation(deposit);
+  store.addOperation({ ...loan, accountId: undefined, isFact: false, planId: 'main' });
+  const before = state();
+  const rows = reconciliationRows(before.accounts, new Map([[loan.accountId, '49999,99']]));
+  assert.equal(store.reconcileAccounts(before.accountRevision, rows), null);
+  assert.deepEqual(state().operations.slice(0,-1), before.operations);
+  assert.equal(state().articles, before.articles);
+  for (const view of ['Неделя','Месяц','Квартал','Год']) {
+    const read = grid(store, view, new Date());
+    assert.equal(read('adjustments').value, '-0,01');
+    assert.equal(read('adjustments').operations.length, 1);
+    for (const key of ['header','header_expense','balance']) assert.equal(read(key), undefined);
+    assert.equal(grid(store, view, new Date(), false)('adjustments'), undefined);
+  }
+});
 
 test('calendar periods keep the anchor, cross years and count each date once', () => {
   const { store, expense } = setup();
@@ -186,7 +480,7 @@ test('totals combine three accounts and exclude other plans, credit and deposits
   for (const [type, action] of [['credit','get'],['deposit','deposit']]) {
     store.saveArticle({ type, name: type, initialKopecks: 100, rate: '1' });
     const articleId = store.getSnapshot().articles.at(-1).id;
-    store.addOperation({ articleId, action, isFact: true, date: income.date, amount: '50', comment: '' });
+    assert.equal(store.addOperation({ ...income, type, articleId, action, amount: '50' }), null);
   }
   store.saveArticle({ type: 'expense', name: 'Покупки' }, expense.articleId);
   const read = grid(store);
@@ -309,6 +603,185 @@ test('invalid plans and cross-mode writes fail without publishing a change', () 
 
 const once = { frequency: 'none', custom: false, interval: 1 };
 const monthly = { ...once, frequency: 'monthly' };
+
+function transfers(cash = 10000, initial = 0, storage) {
+  const { store, income } = setup(storage);
+  const state = store.getSnapshot;
+  assert.equal(store.saveAccount({ ...state().accounts[0], balanceKopecks: cash * 100 }, income.accountId), null);
+  function create(type, name, rubles) {
+    assert.equal(store.saveArticle({ type, name, rate: '8', initialKopecks: rubles * 100 }), null);
+    return state().articles.at(-1).id;
+  }
+  const loan = { ...income, type: 'credit', articleId: create('credit', 'Заем', 0), action: 'get', amount: '50000' };
+  const deposit = { ...income, type: 'deposit', articleId: create('deposit', 'Вклад', initial), action: 'deposit', amount: '10000' };
+  function check(wallet, debt, savings) {
+    const { articles, accounts, operations } = state();
+    assert.equal(accountTotal(accounts), wallet * 100);
+    for (const [type, value] of [['credit', debt], ['deposit', savings]]) {
+      assert.equal(articleBalance(type, articles, operations, 'main', true), value * 100);
+    }
+  }
+  return { store, state, loan, deposit, check, create };
+}
+
+test('restart restores one snapshot including confirmations without replaying transactions', () => {
+  let raw = null;
+  const storage = { read: () => raw, write: value => { raw = value; } };
+  const { store, state, loan, deposit } = transfers(10000, 20000, storage);
+  assert.equal(store.addOperation(loan), null);
+  assert.equal(store.addOperation({ ...loan, action: 'pay', amount: '20000' }), null);
+  assert.equal(store.addOperation({ ...deposit, recurrence: monthly }), null);
+  const id = state().schedules[0].id;
+  assert.equal(store.confirmOccurrence(id, deposit.date), null);
+  assert.equal(store.addOperation({ ...deposit, action: 'withdraw', amount: '5000' }), null);
+  assert.equal(store.addOperation({ ...loan, action: 'pay', planId: 'main', accountId: undefined, isFact: false }), null);
+  const reopened = createFinance([], storage);
+  assert.deepEqual(reopened.getSnapshot(), JSON.parse(JSON.stringify(state())));
+  assert.ok(reopened.confirmOccurrence(id, deposit.date));
+  const { accounts, articles, operations } = reopened.getSnapshot();
+  assert.equal(accountTotal(accounts), 3500000);
+  assert.equal(articleBalance('credit', articles, operations, 'main', true), 3000000);
+  assert.equal(articleBalance('deposit', articles, operations, 'main', true), 2500000);
+  assert.equal(reopened.addOperation(deposit), null);
+  const ids = createFinance([], storage).getSnapshot().operations.map(op => op.id);
+  assert.equal(new Set(ids).size, 6);
+});
+
+test('failed write does not post, notify or discard saved history, invalid input fails closed', () => {
+  let raw = null;
+  const storage = { read: () => raw, write: value => { raw = value; } };
+  const { store, state, loan } = transfers(10000, 0, storage);
+  const before = state();
+  let published = false;
+  store.subscribe(() => { published = true; });
+  storage.write = () => { throw Error('full'); };
+  assert.match(store.addOperation(loan), /сохранить/);
+  assert.equal(state(), before);
+  assert.equal(published, false);
+  assert.deepEqual(createFinance([], storage).getSnapshot(), before);
+  for (raw of ['{', '{}', JSON.stringify({ version: 1, nextId: 1, state: before })]) {
+    assert.throws(() => createFinance([], storage));
+  }
+});
+
+test('loan, partial and full repayment, undo and dependent deletion', () => {
+  const { store, state, loan, check } = transfers();
+  assert.equal(store.addOperation(loan), null);
+  check(60000, 50000, 0);
+  const pay = { ...loan, action: 'pay', amount: '20000' };
+  assert.equal(store.addOperation(pay), null);
+  check(40000, 30000, 0);
+  const snapshot = state();
+  assert.ok(store.addOperation({ ...pay, amount: '30000.01' }));
+  assert.ok(store.deleteOperation(snapshot.operations[0].id));
+  assert.equal(state(), snapshot);
+  assert.equal(store.addOperation({ ...pay, amount: '30000' }), null);
+  check(10000, 0, 0);
+  assert.equal(grid(store)('credits', 1).value, '0,00');
+  for (const row of ['header','header_expense','balance']) assert.equal(grid(store)(row, 1), undefined);
+  for (const op of [...state().operations].reverse()) {
+    assert.equal(store.deleteOperation(op.id), null);
+    assert.ok(store.deleteOperation(op.id));
+  }
+  check(10000, 0, 0);
+});
+
+test('one payment, principal reduces debt and only interest affects expenses', () => {
+  const { store, state, loan, check } = transfers();
+  store.addOperation(loan);
+  const pay = { ...loan, action: 'pay', amount: '10000', interestKopecks: 200000 };
+  assert.equal(store.addOperation(pay), null);
+  check(50000, 42000, 0);
+  const read = grid(store);
+  assert.equal(read('credits', 1).value, '42000,00');
+  assert.equal(read('header_expense', 1).value, '2000,00');
+  assert.equal(read('balance', 1).value, '-2000,00');
+  const op = state().operations[1];
+  assert.equal(read('interest', 1).operations[0], op);
+  assert.equal(store.updateOperation(op.id, { ...pay, interestKopecks: 100001 }), null);
+  check(50000, 41000.01, 0);
+  assert.equal(store.deleteOperation(op.id), null);
+  check(60000, 50000, 0);
+  assert.equal(grid(store)('interest', 1), undefined);
+});
+
+test('deposit movements preserve total assets and operation chronology', () => {
+  const { store, state, deposit, check } = transfers(50000, 20000);
+  assert.equal(store.addOperation(deposit), null);
+  check(40000, 0, 30000);
+  const out = { ...deposit, action: 'withdraw', amount: '5000' };
+  assert.equal(store.addOperation(out), null);
+  check(45000, 0, 25000);
+  assert.equal(grid(store)('deposits', 1).value, '5000,00');
+  assert.equal(grid(store)('balance', 1), undefined);
+  assert.ok(store.addOperation({ ...out, amount: '25000.01' }));
+  const [first, second] = state().operations;
+  assert.equal(store.updateOperation(second.id, { ...out, amount: '25000' }), null);
+  const snapshot = state();
+  assert.ok(store.updateOperation(first.id, { ...deposit, date: '2026-12-16' }));
+  assert.ok(store.deleteOperation(first.id));
+  assert.ok(store.saveArticle({ ...snapshot.articles.at(-1), initialKopecks: 0 }, deposit.articleId));
+  assert.equal(state(), snapshot);
+  assert.equal(store.deleteOperation(second.id), null);
+  assert.equal(store.deleteOperation(first.id), null);
+  check(50000, 0, 20000);
+});
+
+test('moving an operation to another account and article replaces its effect exactly once', () => {
+  const { store, state, loan, deposit, create, check } = transfers();
+  store.saveAccount({ title: 'Вторая карта', subtitle: '', balanceKopecks: 0 });
+  const accountId = state().accounts[1].id;
+  for (const op of [loan, deposit]) {
+    const articleId = create(op.type, 'Другой', 0);
+    assert.equal(store.addOperation(op), null);
+    const id = state().operations[0].id;
+    const patch = { ...op, articleId, accountId, amount: '8000', comment: 'Перенос' };
+    assert.equal(store.updateOperation(id, patch), null);
+    assert.equal(store.updateOperation(id, patch), null);
+    assert.deepEqual(state().operations.map(x => x.id), [id]);
+    assert.deepEqual(state().accounts.map(a => a.balanceKopecks), [1000000, op === loan ? 800000 : -800000]);
+    const balances = currentBalances(state().articles, state().operations);
+    assert.equal(balances.get(op.articleId), 0);
+    assert.equal(balances.get(articleId), 800000);
+    assert.equal(store.deleteOperation(id), null);
+    check(10000, 0, 0);
+  }
+});
+
+test('invalid article, action, account, interest, date or rate cannot mutate balances', () => {
+  const { store, state, loan, deposit } = transfers();
+  const snapshot = state();
+  for (const patch of [{ accountId: '' }, { articleId: deposit.articleId }, { action: 'withdraw' },
+    { action: 'pay', interestKopecks: 5000001 }, { interestKopecks: 1 }, { rate: '-1' },
+    { repaymentDate: '2025-01-01' }, { amount: '0' }, { date: '2026-02-29' }]) {
+    assert.ok(store.addOperation({ ...loan, ...patch }));
+    assert.equal(state(), snapshot);
+  }
+});
+
+test('planned loans and deposits stay isolated, schedules post only once after confirmation', () => {
+  const { store, state, loan, deposit, check } = transfers();
+  for (const op of [loan, deposit, { ...loan, action: 'pay', amount: '500', interestKopecks: 1000 }]) {
+    assert.equal(store.addOperation({ ...op, accountId: undefined, isFact: false, planId: 'main' }), null);
+  }
+  check(10000, 0, 0);
+  assert.deepEqual(forecast(store), { income: '0,00', expense: '10,00', difference: '-10,00' });
+  const pay = { ...loan, action: 'pay', amount: '1000' };
+  for (const op of [pay, deposit]) {
+    assert.equal(store.addOperation({ ...op, recurrence: monthly, notifications: notification }), null);
+  }
+  const [a,b] = state().schedules;
+  assert.ok(remindersFor([a,b], new Date(2026,11,1)).desired.length >= 2);
+  assert.ok(store.confirmOccurrence(a.id, loan.date));
+  check(10000, 0, 0);
+  assert.equal(store.addOperation(loan), null);
+  for (const s of [a,b]) {
+    assert.equal(store.confirmOccurrence(s.id, loan.date), null);
+    assert.ok(store.confirmOccurrence(s.id, loan.date));
+    assert.equal(store.deleteSchedule(s.id), null);
+  }
+  check(49000, 49000, 10000);
+});
 const weekly = { ...once, frequency: 'weekly' };
 const custom = { custom: true, interval: 2, startDate: '2026-12-01', end: { kind: 'never' } };
 const notification = { enabled: true, message: 'Аренда', startDate: null, endDate: null,
