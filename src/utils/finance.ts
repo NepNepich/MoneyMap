@@ -47,6 +47,19 @@ interface OperationFields {
   repaymentDate?: string;
   recurrence?: RecurrenceRule;
   notifications?: NotificationSettings;
+  systemLink?:
+    | {
+        kind: 'initial';
+        articleId: string;
+      }
+    | {
+        kind: 'credit-payment';
+        operationId: string;
+      }
+    | {
+    kind: 'deposit-withdrawal';
+    operationId: string;
+  };
 }
 
 export interface FinancialPlan {
@@ -222,6 +235,60 @@ export function createFinance(initialArticles: Article[], storage?: FinanceStora
   };
   const listeners = new Set<() => void>();
   let nextId = saved?.nextId ?? 1;
+  const systemArticles = [
+    { id: 'system-income-loans', type: 'income' as const, name: 'Заемные' },
+    { id: 'system-expense-debt', type: 'expense' as const, name: 'Закрытие долга' },
+    { id: 'system-income-deposits', type: 'income' as const, name: 'Снятие с депозитов' },
+    { id: 'system-expense-deposits', type: 'expense' as const, name: 'Пополнение депозитов' },
+  ];
+
+  function ensureSystemArticles(
+    type: 'credit' | 'deposit',
+    articles: Article[]
+  ) {
+    const required = type === 'credit'
+      ? systemArticles.slice(0, 2)
+      : systemArticles.slice(2, 4);
+
+    const result = [...articles];
+
+    for (const item of required) {
+      const exists = result.some(article =>
+        article.id === item.id ||
+        (article.type === item.type &&
+          article.name.toLowerCase() === item.name.toLowerCase())
+      );
+
+      if (!exists) {
+        result.push({
+          id: item.id,
+          type: item.type,
+          name: item.name,
+        });
+      }
+    }
+
+    return result;
+  }
+
+  function findSystemArticle(
+    type: 'credit' | 'deposit',
+    articles: Article[]
+  ) {
+    const id = type === 'credit'
+      ? 'system-income-loans'
+      : 'system-expense-deposits';
+
+    const name = type === 'credit'
+      ? 'Заемные'
+      : 'Пополнение депозитов';
+
+    return articles.find(article =>
+      article.id === id ||
+      (article.type === (type === 'credit' ? 'income' : 'expense') &&
+        article.name.toLowerCase() === name.toLowerCase())
+    );
+  }
 
   function commit(changes: Partial<Snapshot>) {
     const candidate = { ...state, ...changes };
@@ -347,29 +414,112 @@ export function createFinance(initialArticles: Article[], storage?: FinanceStora
 
   function saveArticle(data: ArticleData, id?: string) {
     if (!data.name.trim()) return 'Введите название статьи';
+
     if (id !== undefined) {
       const current = state.articles.find(item => item.id === id);
       if (!current) return 'Статья не найдена';
       if (current.type !== data.type) return 'Нельзя изменить тип статьи';
     }
-    if (state.articles.some(item => item.id !== id && item.type === data.type &&
-      item.name.toLowerCase() === data.name.toLowerCase())) {
+
+    if (state.articles.some(item =>
+      item.id !== id &&
+      item.type === data.type &&
+      item.name.toLowerCase() === data.name.toLowerCase()
+    )) {
       return 'Статья этого типа с таким названием уже существует';
     }
+
     const article = { ...data, id: id ?? `article-${nextId++}` };
+
     if (article.type === 'credit' || article.type === 'deposit') {
-      if (!Number.isSafeInteger(article.initialKopecks)) return 'Проверьте начальную сумму';
-      if (article.type === 'credit' && article.date && !parseDate(article.date)) return 'Проверьте дату получения';
-      if (parseRate(article.rate) === null) return 'Проверьте процентную ставку';
+      if (!Number.isSafeInteger(article.initialKopecks)) {
+        return 'Проверьте начальную сумму';
+      }
+
+      if (article.type === 'credit' && article.date && !parseDate(article.date)) {
+        return 'Проверьте дату получения';
+      }
+
+      if (parseRate(article.rate) === null) {
+        return 'Проверьте процентную ставку';
+      }
+
       const problem = validateHistory(article, state.operations);
       if (problem) return problem;
     }
-    return commit({ articles: id === undefined ? [...state.articles, article]
-      : state.articles.map(item => item.id === id ? article : item) });
+
+    let articles = id === undefined
+      ? [...state.articles, article]
+      : state.articles.map(item => item.id === id ? article : item);
+
+    let operations = [...state.operations];
+
+    if (article.type === 'credit' || article.type === 'deposit') {
+      articles = ensureSystemArticles(article.type, articles);
+
+      const systemArticle = findSystemArticle(article.type, articles);
+
+      if (!systemArticle) {
+        return 'Не удалось создать системную статью';
+      }
+
+      const existingInitial = operations.find(op =>
+        op.isFact &&
+        'systemLink' in op &&
+        op.systemLink?.kind === 'initial' &&
+        op.systemLink.articleId === article.id
+      );
+
+      const initialDate = article.type === 'credit' && article.date
+        ? localDateKey(parseDate(article.date)!)
+        : existingInitial?.date ?? localDateKey(new Date());
+
+      const initialOperation: ActualOperation & {
+        id: string;
+        systemLink: { kind: 'initial'; articleId: string };
+      } = {
+        id: existingInitial?.id ?? `operation-${nextId++}`,
+        type: article.type === 'credit' ? 'income' : 'expense',
+        isFact: true,
+        articleId: systemArticle.id,
+        amount: formatKopecks(article.initialKopecks),
+        date: initialDate,
+        comment: article.type === 'credit'
+          ? `Получение кредита: ${article.name}`
+          : `Начальное пополнение депозита: ${article.name}`,
+        systemLink: {
+          kind: 'initial',
+          articleId: article.id,
+        },
+      };
+
+      if (existingInitial) {
+        operations = operations.map(op =>
+          op.id === existingInitial.id ? initialOperation : op
+        );
+      } else {
+        operations.push(initialOperation);
+      }
+    }
+
+    return commit({ articles, operations });
   }
 
   function deleteArticle(id: string) {
     if (!state.articles.some(item => item.id === id)) return 'Статья не найдена';
+    const article = state.articles.find(item => item.id === id)!;
+
+    if (article.type === 'credit' || article.type === 'deposit') {
+      return 'Удаление кредитов и депозитов пока недоступно';
+    }
+
+    if (systemArticles.some(item =>
+      item.id === id ||
+      (item.type === article.type &&
+        item.name.toLowerCase() === article.name.toLowerCase())
+    )) {
+      return 'Системную статью нельзя удалить';
+    }
     if (state.operations.some(op => op.articleId === id) || state.schedules.some(op => op.articleId === id)) {
       return 'Невозможно удалить статью, поскольку с ней связаны финансовые операции.';
     }
@@ -434,13 +584,125 @@ export function createFinance(initialArticles: Article[], storage?: FinanceStora
     }
 
     let operations = state.operations;
+
     if (next) {
       const saved = { ...next, amount: formatKopecks(after) };
-      operations = previous ? operations.map(item => item.id === previous.id ? saved : item)
+
+      operations = previous
+        ? operations.map(item => item.id === previous.id ? saved : item)
         : [...operations, saved];
     } else {
       operations = operations.filter(item => item.id !== operation.id);
     }
+
+    // Синхронизация расхода по основному долгу кредита.
+    const linkedExpense = operations.find(item =>
+      item.isFact &&
+      'systemLink' in item &&
+      item.systemLink?.kind === 'credit-payment' &&
+      item.systemLink.operationId === operation.id
+    );
+
+    const isCreditPayment =
+      next?.isFact === true &&
+      next.type === 'credit' &&
+      next.action === 'pay';
+
+    if (isCreditPayment && next) {
+      const principalAmount = principal(next);
+
+      if (principalAmount === null) {
+        return 'Не удалось определить сумму основного долга';
+      }
+
+      if (principalAmount > 0) {
+        const expenseArticle = state.articles.find(
+          item => item.id === 'system-expense-debt'
+        );
+
+        if (!expenseArticle) {
+          return 'Не найдена системная статья «Закрытие долга»';
+        }
+
+        const expenseOperation: ActualOperation & {
+          id: string;
+          systemLink: { kind: 'credit-payment'; operationId: string };
+        } = {
+          id: linkedExpense?.id ?? `operation-${nextId++}`,
+          type: 'expense',
+          isFact: true,
+          articleId: expenseArticle.id,
+          amount: formatKopecks(principalAmount),
+          date: next.date,
+          comment: `Погашение основного долга: ${
+            state.articles.find(item => item.id === next.articleId)?.name ?? 'Кредит'
+          }`,
+          systemLink: {
+            kind: 'credit-payment',
+            operationId: operation.id,
+          },
+        };
+
+        operations = linkedExpense
+          ? operations.map(item =>
+              item.id === linkedExpense.id ? expenseOperation : item
+            )
+          : [...operations, expenseOperation];
+      } else if (linkedExpense) {
+        operations = operations.filter(item => item.id !== linkedExpense.id);
+      }
+    } else if (linkedExpense) {
+      operations = operations.filter(item => item.id !== linkedExpense.id);
+    } 
+    // Синхронизация дохода при снятии с депозита.
+  const linkedWithdrawal = operations.find(item =>
+    item.isFact &&
+    'systemLink' in item &&
+    item.systemLink?.kind === 'deposit-withdrawal' &&
+    item.systemLink.operationId === operation.id
+  );
+
+  const isDepositWithdrawal =
+    next?.isFact === true &&
+    next.type === 'deposit' &&
+    next.action === 'withdraw';
+
+  if (isDepositWithdrawal && next) {
+    const incomeArticle = state.articles.find(
+      item => item.id === 'system-income-deposits'
+    );
+
+    if (!incomeArticle) {
+      return 'Не найдена системная статья «Снятие с депозитов»';
+    }
+
+    const incomeOperation: ActualOperation & {
+      id: string;
+      systemLink: { kind: 'deposit-withdrawal'; operationId: string };
+    } = {
+      id: linkedWithdrawal?.id ?? `operation-${nextId++}`,
+      type: 'income',
+      isFact: true,
+      articleId: incomeArticle.id,
+      amount: formatKopecks(after),
+      date: next.date,
+      comment: `Снятие с депозита: ${
+        state.articles.find(item => item.id === next.articleId)?.name ?? 'Депозит'
+      }`,
+      systemLink: {
+        kind: 'deposit-withdrawal',
+        operationId: operation.id,
+      },
+    };
+
+    operations = linkedWithdrawal
+      ? operations.map(item =>
+          item.id === linkedWithdrawal.id ? incomeOperation : item
+        )
+      : [...operations, incomeOperation];
+  } else if (linkedWithdrawal) {
+    operations = operations.filter(item => item.id !== linkedWithdrawal.id);
+  }
     if (operation.isFact && (previous?.action || next?.action)) {
       const affected = new Set([previous?.articleId, next?.articleId]);
       for (const item of state.articles) {
@@ -461,6 +723,9 @@ export function createFinance(initialArticles: Article[], storage?: FinanceStora
     Partial<Pick<NewOperation, 'recurrence' | 'notifications' | 'action' | 'rate' | 'repaymentDate' | 'interestKopecks'>> & { planId?: string; isFact?: boolean }) {
     const previous = state.operations.find(item => item.id === id);
     if (!previous) return 'Операция не найдена';
+    if (previous && 'systemLink' in previous && previous.systemLink) {
+      return 'Первоначальную операцию нельзя редактировать отдельно от кредита или депозита';
+    }
     if (previous.type === 'adjustment') return 'Для исправления остатка выполните новую сверку';
     if (previous.planId !== changes.planId ||
         (changes.isFact !== undefined && changes.isFact !== previous.isFact) ||
@@ -527,6 +792,9 @@ export function createFinance(initialArticles: Article[], storage?: FinanceStora
 
   function deleteOperation(id: string, planId?: string) {
     const previous = state.operations.find(item => item.id === id);
+    if (previous && 'systemLink' in previous && previous.systemLink) {
+      return 'Первоначальную операцию нельзя удалить отдельно от кредита или депозита';
+    }
     if (previous && previous.planId !== planId) return wrongMode;
     if (state.schedules.some(item => item.originId === id)) {
       return 'Сначала отключите повторение в расписании статьи.';

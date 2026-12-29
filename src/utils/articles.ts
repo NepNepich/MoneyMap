@@ -53,9 +53,11 @@ type Section = {
 };
 export type TableRow = Section | Article;
 
+
 export function getTableRows(articles: Article[], showAdjustments = false): TableRow[] {
   const group = (type: ArticleType) => articles.filter(item => item.type === type);
   const credits = group('credit');
+
   const rows: TableRow[] = [
     { id: '1', name: 'Доходы', type: 'header' },
     ...group('income'),
@@ -63,11 +65,16 @@ export function getTableRows(articles: Article[], showAdjustments = false): Tabl
     { id: '5', name: 'Расходы', type: 'header_expense' },
     ...group('expense'),
   ];
+
   if (credits.length) {
-    rows.push({ id: 'interest', name: 'Проценты по кредитам', type: 'interest' });
-    rows.push({ id: 'credits', name: 'Кредиты и займы', type: 'credits' }, ...credits);
+    rows.push(...credits);
   }
+
   rows.push({ id: '12', name: 'Депозиты', type: 'deposits' }, ...group('deposit'));
-  if (showAdjustments) rows.push({ id: 'adjustments', name: 'Сверка баланса', type: 'adjustments' });
+
+  if (showAdjustments) {
+    rows.push({ id: 'adjustments', name: 'Сверка баланса', type: 'adjustments' });
+  }
+
   return rows;
 }
