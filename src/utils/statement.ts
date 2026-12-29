@@ -125,7 +125,7 @@ export function checkImport(rows: Mapped[], accounts: Account[], articles: Artic
     if (!op.isFact || op.type === 'adjustment') continue;
     if (op.importId) ids.add(op.importId);
     const direction = creditsAccount(op) ? 'income' : 'expense';
-    matches.add(signature(op.accountId, op.date, direction, op.amount, op.comment));
+    if (op.accountId) matches.add(signature(op.accountId, op.date, direction, op.amount, op.comment));
   }
   return rows.map(row => {
     const importId = row.sourceId ? JSON.stringify([row.source, row.namespace, row.sourceId]) : undefined;

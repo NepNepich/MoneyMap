@@ -27,7 +27,8 @@ export function tablePeriods(anchor: Date, view: TableView) {
       ? `${start.getDate()} ${shortMonths[m]}\n${end.getDate()} ${shortMonths[end.getMonth()]}`
       : view === 'Месяц' ? `${months[m]}\n${y}`
       : view === 'Квартал' ? `${quarters[Math.floor(m / 3)]}\n${y}` : String(y);
-    return { label, from: localDateKey(start), to: localDateKey(end) };
+    // Первый период всегда содержит дату, выбранную в календаре.
+    return { label, from: localDateKey(start), to: localDateKey(end), isSelected: i === 0 };
   });
 }
 

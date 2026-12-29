@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useSyncExternalS
 import { AppState, Pressable, Text, View } from 'react-native';
 import { financeStorage } from '../utils/financeStorage';
 import { syncNotifications } from '../utils/localNotifications';
-import { createFinance } from '../utils/finance';
+import { createFinance, resetFinance } from '../utils/finance';
 import type { Article } from '../utils/articles';
 
 export type { Operation, NewOperation } from '../utils/finance';
@@ -21,6 +21,7 @@ type Finance = ReturnType<typeof createFinance>;
 type OperationsContextType = ReturnType<Finance['getSnapshot']> &
   Omit<Finance, 'getSnapshot' | 'subscribe'> & {
     getArticle: (id: string) => Article | undefined;
+    resetData: () => string | null;
   };
 
 const OperationsContext = createContext<OperationsContextType | undefined>(undefined);
@@ -49,6 +50,17 @@ function openFinance() {
 
 export function OperationsProvider({ children }: { children: React.ReactNode }) {
   const [finance, setFinance] = useState(openFinance);
+  const [generation, setGeneration] = useState(0);
+  function resetData() {
+    try {
+      setFinance(resetFinance(initialArticles, financeStorage));
+      // Убираем черновики и выбранные записи со всех открытых экранов.
+      setGeneration(value => value + 1);
+      return null;
+    } catch {
+      return 'Не удалось сбросить данные. Обновите страницу или перезапустите приложение и повторите попытку.';
+    }
+  }
   if (!finance) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', padding: 28, gap: 16 }}>
@@ -59,10 +71,12 @@ export function OperationsProvider({ children }: { children: React.ReactNode }) 
       </View>
     );
   }
-  return <FinanceProvider finance={finance}>{children}</FinanceProvider>;
+  return <FinanceProvider key={generation} finance={finance} resetData={resetData}>{children}</FinanceProvider>;
 }
 
-function FinanceProvider({ finance, children }: { finance: Finance; children: React.ReactNode }) {
+function FinanceProvider({ finance, children, resetData }: {
+  finance: Finance; children: React.ReactNode; resetData: OperationsContextType['resetData'];
+}) {
   const { getSnapshot, subscribe, ...actions } = finance;
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const { operations, schedules } = snapshot;
@@ -83,7 +97,7 @@ function FinanceProvider({ finance, children }: { finance: Finance; children: Re
   const getArticle = (id: string) => snapshot.articles.find(item => item.id === id);
 
   return (
-    <OperationsContext.Provider value={{ ...snapshot, ...actions, getArticle }}>
+    <OperationsContext.Provider value={{ ...snapshot, ...actions, getArticle, resetData }}>
       {children}
     </OperationsContext.Provider>
   );

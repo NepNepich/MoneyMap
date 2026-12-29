@@ -37,7 +37,6 @@ export const TableGrid: React.FC<TableGridProps> = ({
   const names = useMemo(() => new Map(accounts.map(item => [item.id, item.title])), [accounts]);
   const planId = isFact ? undefined : activePlanId;
   const today = localDateKey(new Date());
-  const current = columns.findIndex(col => col.from <= today && today <= col.to);
 
   const [detailId, setDetailId] = useState<string | null>(null);
   const [selected, setSelected] = useState<{ id: string; index: number } | null>(null);
@@ -49,7 +48,7 @@ export const TableGrid: React.FC<TableGridProps> = ({
   const cell = selected && cells[selected.index].get(selected.id);
   const schedule = isFact && editId ? schedules.find(item => item.id === editId) : undefined;
   const editing = schedule ?? (editId ? operations.find(op => op.id === editId) : undefined);
-  const initialDate = period ? displayDate(selected?.index === current ? today : period.from) : '';
+  const initialDate = period ? displayDate(period.from <= today && today <= period.to ? today : period.from) : '';
   const closeForm = () => { setAdding(false); setEditId(null); };
   const credit = row?.type === 'credit' || row?.type === 'credits' || row?.type === 'interest';
   const deposit = row?.type === 'deposit' || row?.type === 'deposits';
@@ -78,7 +77,7 @@ export const TableGrid: React.FC<TableGridProps> = ({
       items.push({
         id: occurrenceId(series.id, date), sourceId: series.id, expected: date, series: true,
         date: displayDate(date), comment: series.comment,
-        description: ['Ожидается', series.action && actionLabels[series.action], articleMap.get(series.articleId)?.name, names.get(series.accountId)].filter(Boolean).join(' · '),
+        description: ['Ожидается', series.action && actionLabels[series.action], articleMap.get(series.articleId)?.name, series.accountId && names.get(series.accountId)].filter(Boolean).join(' · '),
         amount: series.amount.replace('.', ',') + ' ₽',
       });
     }
@@ -95,13 +94,12 @@ export const TableGrid: React.FC<TableGridProps> = ({
   }, [cell, row, article, articleMap, names, schedules, operations, isFact, planId]);
 
   // Цвет текста в зависимости от типа и значения
-  const getValueColor = (val: string, isPlan: boolean, isBalanceRow: boolean) => {
+  const getValueColor = (val: string, isPlan: boolean, type: TableRow['type']) => {
     if (val === '—') return '#000000';
-    if (isBalanceRow) {
-      return val.startsWith('-') ? '#BD4E4E' : '#16805B';
-    }
     if (isPlan) return '#848080';
-    return '#2D871F';
+    if (type === 'expense' || type === 'header_expense' || type === 'interest') return '#BD4E4E';
+    if (type === 'income' || type === 'header') return '#2D871F';
+    return '#5063CA';
   };
 
   const grid = useMemo(() => (
@@ -114,7 +112,7 @@ export const TableGrid: React.FC<TableGridProps> = ({
               let textColor = '#000000';
               if (article.type === 'header') textColor = '#2D871F';
               if (article.type === 'header_expense') textColor = '#BD4E4E';
-              if (article.type === 'balance') textColor = '#16805B'; // Зеленый для баланса
+              if (article.type === 'balance') textColor = '#5063CA';
               if (article.type === 'deposits' || article.type === 'credits') textColor = '#5B6AAD';
 
               const isEven = index % 2 === 0;
@@ -141,18 +139,17 @@ export const TableGrid: React.FC<TableGridProps> = ({
           <ScrollView key={viewType + columns[0].from} horizontal showsHorizontalScrollIndicator={true} nestedScrollEnabled={true} style={styles.horizontalScroll}>
             <View>
               <View style={styles.headerRow}>
-                {columns.map((col, index) => {
-                  const isCurrent = current === index;
+                {columns.map((col) => {
                   return (
                     <View
                       key={col.from}
                       style={[
                         styles.headerCellDate,
                         { width: dataColWidth },
-                        isCurrent && styles.currentColumnHeader // Выделение заголовка
+                        col.isSelected && styles.currentColumnHeader
                       ]}
                     >
-                      <Text style={[styles.headerDateText, isCurrent && { color: '#16805B', fontWeight: '700' }]}>
+                      <Text style={[styles.headerDateText, col.isSelected && { color: '#FFFFFF', fontWeight: '700' }]}>
                         {col.label}
                       </Text>
                     </View>
@@ -162,15 +159,13 @@ export const TableGrid: React.FC<TableGridProps> = ({
 
               {rows.map((article, index) => {
                 const isEven = index % 2 === 0;
-                const isBalanceRow = article.type === 'balance' || article.type === 'adjustments';
 
                 return (
                   <View key={article.id} style={styles.dataRow}>
                     {columns.map((col, colIndex) => {
                       const val = cells[colIndex].get(article.id)?.value ?? '—';
                       const pending = cells[colIndex].get(article.id)?.expected.length;
-                      const color = getValueColor(val, !isFact, isBalanceRow);
-                      const isCurrent = current === colIndex;
+                      const color = getValueColor(val, !isFact, article.type);
 
                       return (
                         <Pressable
@@ -180,7 +175,7 @@ export const TableGrid: React.FC<TableGridProps> = ({
                           style={[
                             styles.cellValue,
                             { width: dataColWidth, backgroundColor: isEven ? '#FFFFFF' : '#F3F9F3' },
-                            isCurrent && styles.currentColumnCell
+                            col.isSelected && styles.currentColumnCell
                           ]}
                           onPress={() => setSelected({ id: article.id, index: colIndex })}
                         >
@@ -197,7 +192,7 @@ export const TableGrid: React.FC<TableGridProps> = ({
         </View>
       </ScrollView>
 
-  ), [rows, articleMap, balances, cells, columns, current, viewType, isFact]);
+  ), [rows, articleMap, balances, cells, columns, viewType, isFact]);
 
   return (
     <>
@@ -254,9 +249,10 @@ const styles = StyleSheet.create({
 
   // Стили для выделения текущего периода
   currentColumnHeader: {
-    backgroundColor: '#E8F5E9', // Светло-зеленый фон для заголовка
+    backgroundColor: '#116F63',
   },
   currentColumnCell: {
-    backgroundColor: '#E8F5E9', // Светло-зеленый фон для ячеек
+    backgroundColor: '#D9F3EC',
+    borderRightColor: '#116F63',
   },
 });

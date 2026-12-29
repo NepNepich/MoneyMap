@@ -1,6 +1,7 @@
 
-import React, { useMemo, useState } from 'react';
-import { View, StyleSheet, Text } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { AppState, View, StyleSheet, Text } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { localDateKey, parseDate } from '../utils/schedule';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -18,7 +19,29 @@ export const TableScreen: React.FC = () => {
   const [error, setError] = useState('');
   const { preferences, savePreferences, activePlanId, articles, operations, schedules } = useOperations();
   const { viewType, startDate } = preferences;
-  const selectedDate = useMemo(() => parseDate(startDate) ?? new Date(), [startDate]);
+  const [today, setToday] = useState(() => localDateKey(new Date()));
+  const selectedDate = useMemo(() => parseDate(startDate ?? today) ?? new Date(), [startDate, today]);
+
+  useFocusEffect(useCallback(() => {
+    if (startDate) return;
+
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = () => {
+      clearTimeout(timer);
+      const now = new Date();
+      setToday(localDateKey(now));
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      timer = setTimeout(refresh, midnight.getTime() - now.getTime());
+    };
+    refresh();
+    const listener = AppState.addEventListener('change', state => {
+      if (state === 'active') refresh();
+    });
+    return () => {
+      clearTimeout(timer);
+      listener.remove();
+    };
+  }, [startDate]));
 
   // Факт / План
   const [isFact, setIsFact] = useState(true);

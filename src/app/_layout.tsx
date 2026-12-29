@@ -15,13 +15,13 @@ import { GlobalMenu } from '../components/GlobalMenu';
 import { AccountsProvider } from '../context/AccountsContext';
 
 export default function RootLayout() {
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_600SemiBold,
     Inter_700Bold,
   });
 
-  if (!fontsLoaded) {
+  if (!fontsLoaded && !fontError) {
     return (
       <View
         style={{

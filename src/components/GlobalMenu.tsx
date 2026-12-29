@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 
 const routes = {
     accounts: '/accounts',
+    articles: '/articles',
     table: '/',
     home: '/home',
     balance: '/reconciliation',

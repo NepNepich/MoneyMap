@@ -26,7 +26,7 @@ export const ExportScreen: React.FC = () => {
   const current = new Date().getFullYear();
   const years = [...new Set([current, ...state.operations.map(op => Number(op.date.slice(0,4))),
     ...Array.from({ length: 151 }, (_, i) => current - 100 + i)])]
-    .sort((a, b) => Math.abs(a - current) - Math.abs(b - current));
+    .sort((a, b) => a - b);
   const [planId, setPlanId] = useState(state.activePlanId);
   const [kind, setKind] = useState<Dataset>('facts');
   const [format, setFormat] = useState<Format>('XLSX');
@@ -96,6 +96,7 @@ export const ExportScreen: React.FC = () => {
         </ScrollView>
       </SafeAreaView>
       <SelectModal visible={dialog === 'year'} title="Календарный год" items={years} selectedKey={String(year)}
+        initialScrollIndex={Math.max(0, years.indexOf(year) - 1)}
         getKey={String} getLabel={String} onSelect={setYear} onClose={close} />
       <SelectModal visible={dialog === 'data'} title="Данные для экспорта" items={options} selectedKey={kind}
         getKey={k => k} getLabel={k => datasets[k]} onSelect={setKind} onClose={close} />

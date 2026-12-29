@@ -9,7 +9,7 @@ const hooks = registerHooks({
     return next(/^\.\/\w+$/.test(specifier) ? specifier + '.ts' : specifier, context);
   },
 });
-const { createFinance, accountTotal } = require('../src/utils/finance.ts');
+const { createFinance, resetFinance, accountTotal } = require('../src/utils/finance.ts');
 const { parseDate } = require('../src/utils/schedule.ts');
 const { parseStatement, checkImport } = require('../src/utils/statement.ts');
 const { exportData } = require('../src/utils/dataExport.ts');
@@ -25,6 +25,7 @@ function disk() {
   let raw = null;
   return {
     read: () => raw,
+    clear: () => { raw = null; },
     write: data => { raw = data; },
     change(fn) {
       const saved = JSON.parse(raw);
@@ -33,6 +34,42 @@ function disk() {
     },
   };
 }
+
+test('manual expense survives restart and can be edited without any accounts', () => {
+  const storage = disk();
+  const articles = [{ id: '6', name: 'Еда', type: 'expense' }];
+  const store = createFinance(articles, storage);
+  assert.equal(store.addOperation({ type: 'expense', articleId: '6', isFact: true,
+    amount: '100', date: '2026-12-24', comment: '' }), null);
+  const restored = createFinance(articles, storage);
+  const [op] = restored.getSnapshot().operations;
+  assert.equal(op.accountId, undefined);
+  assert.equal(restored.updateOperation(op.id, { ...op, amount: '150' }), null);
+  assert.equal(restored.deleteOperation(op.id), null);
+  assert.deepEqual(restored.getSnapshot().accounts, []);
+});
+
+test('reset clears persisted data, restores defaults and allows new entries', () => {
+  const storage = disk();
+  const { store, income } = setup(storage);
+  store.addOperation(income);
+  store.savePreferences({ startDate: '2027-01-01' });
+  const fresh = resetFinance([], storage);
+  assert.equal(storage.read(), null);
+  assert.deepEqual(fresh.getSnapshot(), createFinance([], storage).getSnapshot());
+  assert.equal(fresh.saveArticle({ name: 'Еда', type: 'expense' }), null);
+  assert.deepEqual(createFinance([], storage).getSnapshot().articles, fresh.getSnapshot().articles);
+});
+
+test('failed reset preserves the current session', () => {
+  const storage = disk();
+  const { store } = setup(storage);
+  const before = store.getSnapshot();
+  storage.clear = () => { throw new Error('denied'); };
+  assert.throws(() => resetFinance([], storage), /denied/);
+  assert.equal(store.getSnapshot(), before);
+  assert.deepEqual(createFinance([], storage).getSnapshot(), before);
+});
 
 test('preferences change grouping only, survive restart and never alter postings', () => {
   const storage = disk();
@@ -579,6 +616,7 @@ test('calendar periods keep the anchor, cross years and count each date once', (
     ['Год', '2027-01-01', '2027-12-31', 3],
   ]) {
     const periods = tablePeriods(anchor, view);
+    assert.deepEqual(periods.filter(period => period.isSelected), [periods[0]]);
     assert.equal(periods[0].from, start);
     assert.equal(periods[0].to, end);
     const read = grid(store, view, anchor);

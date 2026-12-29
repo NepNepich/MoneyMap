@@ -14,10 +14,10 @@ import {
 
 import { usePathname, useRouter } from 'expo-router';
 import { useOperations } from '../../context/OperationsContext';
-import { useAccounts, formatAccountBalance } from '../../context/AccountsContext';
+import { formatAccountBalance } from '../../context/AccountsContext';
 import { LoanActions } from './LoanModal';
 import { DepositActions } from './DepositModal';
-import { creditsAccount, currentBalances } from '../../utils/operationTotals';
+import { currentBalances } from '../../utils/operationTotals';
 import { type PlannedOperation, type ActualOperation, type ActualType, type OperationKind } from '../../utils/finance';
 import { parseRate, articleLabels, type Article } from '../../utils/articles';
 import { repeats } from '../../utils/occurrences';
@@ -28,7 +28,7 @@ import { MoneyInput } from './MoneyInput';
 import { RecurrenceModal } from './RecurrenceModal';
 import { NotificationSettingsModal } from './NotificationSettingsModal';
 import { SelectModal } from './SelectModal';
-import { displayTime, displayDate, localDateKey, parseDate, recurrenceLabel, type RecurrenceRule, type NotificationSettings } from '../../utils/schedule';
+import { displayTime, displayDate, localDateKey, parseDate, recurrenceLabel, frequencies, type Frequency, type RecurrenceRule, type NotificationSettings } from '../../utils/schedule';
 import {
   parseAmountToKopeyks,
   formatKopecks,
@@ -37,6 +37,8 @@ import {
 const iconCalendarSmall = require('../../assets/icon-calendar-green.png');
 const iconChevronRight = require('../../assets/icon-chevron-right.png');
 const iconChevronDown = require('../../assets/icon-chevron-down.png');
+
+const regularityOptions = [...Object.keys(frequencies) as Frequency[], 'custom'] as const;
 
 interface AddOperationModalProps {
   visible: boolean;
@@ -70,7 +72,6 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
   const router = useRouter();
   const pathname = usePathname();
   const [origin] = useState(pathname);
-  const { accounts } = useAccounts();
   const { articles, operations, addOperation, updateOperation, updateSchedule, plans, activePlanId, getPlan } = useOperations();
   const [planId, setPlanId] = useState(editing?.planId ?? activePlanId);
   const [isPlanOpen, setIsPlanOpen] = useState(false);
@@ -86,9 +87,6 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
   const kind: OperationKind = type === 'credit' ? { type, action: loanType }
     : type === 'deposit' ? { type, action: actionType } : { type };
   const balances = React.useMemo(() => currentBalances(articles, operations), [articles, operations]);
-  const [accountId, setAccountId] = useState(editing?.accountId ?? '');
-  const [isAccountOpen, setIsAccountOpen] = useState(false);
-  const selectedAccount = accounts.find(item => item.id === accountId);
   const [isFact, setIsFact] = useState(editing?.isFact ?? initialIsFact);
   const [comment, setComment] = useState(editing?.comment ?? '');
   const [amount, setAmount] = useState(editing?.amount.replace('.', ',') ?? '');
@@ -100,7 +98,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
   const [isCalendarVisible, setIsCalendarVisible] = useState(false);
 
   const [recurrence, setRecurrence] = useState<RecurrenceRule>(editing?.recurrence ?? { frequency: 'none', custom: false, interval: 1 });
-  const [isRegularityOpen, setIsRegularityOpen] = useState(false);
+  const [regularityPicker, setRegularityPicker] = useState<'list' | 'custom' | null>(null);
   const [notifications, setNotifications] = useState<NotificationSettings | undefined>(editing?.notifications);
   const [isNotificationVisible, setIsNotificationVisible] = useState(false);
 
@@ -122,7 +120,6 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
     if (stopping && !confirmed) return setConfirmStop(true);
     if (saving.current) return;
     if (!isFact && !plan) return setError('Выберите существующий финансовый план');
-    if (isFact && !selectedAccount) return setError(accountId ? 'Счет не найден. Выберите другой счет' : 'Выберите счет');
     if (!selectedArticle) return setError(selectedId ? 'Выберите статью подходящего типа' : chooseLabel);
     const kopecks = parseAmountToKopeyks(amount);
     if (!validAmount || kopecks === null || kopecks <= 0) {
@@ -144,12 +141,12 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
     let problem: string | null;
     try {
       const fields = {
-        ...kind, recurrence, notifications, articleId: selectedId, amount: formatKopecks(kopecks), date: localDateKey(day), comment,
+        ...kind, ...(isFact ? {} : { recurrence, notifications }), articleId: selectedId, amount: formatKopecks(kopecks), date: localDateKey(day), comment,
         ...(kind.action === 'pay' ? { interestKopecks: portion ?? 0 } : {}),
         ...(kind.action === 'get' ? { rate: loanRate ?? undefined, repaymentDate: repeats(recurrence) ? undefined : due || undefined } : {}),
       };
       const data: ActualOperation | PlannedOperation = isFact
-        ? { ...fields, isFact: true, accountId }
+        ? { ...fields, isFact: true, accountId: editing?.accountId, ...(scheduleEdit ? { recurrence } : {}) }
         : { ...fields, isFact: false, planId };
       if (scheduleEdit && editing && data.isFact) problem = updateSchedule(editing.id, data);
       else problem = editing ? updateOperation(editing.id, data) : addOperation(data);
@@ -165,7 +162,6 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
     onClose();
   };
 
-  const createAccount = () => router.push('/add-account');
   const createCategory = () => router.push({ pathname: '/add-category', params: { category: type } });
 
   // При переходе к созданию счета или статьи оставляем черновик смонтированным.
@@ -267,7 +263,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                         isFact && styles.toggleButtonActive,
                       ]}
                       disabled={fixed}
-                      onPress={() => { setIsFact(true); setError(''); }}
+                      onPress={() => { setIsFact(true); setRecurrence({ frequency: 'none', custom: false, interval: 1 }); setRegularityPicker(null); setError(''); }}
                     >
                       <Text
                         style={[
@@ -298,25 +294,6 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                     </Pressable>
                   </View>
 
-                  {isFact && (
-                    <>
-                      <Text style={styles.inputLabel}>
-                        {creditsAccount(kind) ? 'Счет зачисления' : 'Счет списания'}
-                      </Text>
-                      {accounts.length ? (
-                        <Pressable style={styles.dropdownInput} onPress={() => setIsAccountOpen(true)}>
-                          <Text numberOfLines={1} style={[styles.inputText, { flexShrink: 1 }]}>
-                            {selectedAccount ? `${selectedAccount.title} · ${formatAccountBalance(selectedAccount.balanceKopecks)}` : 'Выберите счет'}
-                          </Text>
-                          <Image source={iconChevronDown} style={styles.chevronIcon} resizeMode="contain" />
-                        </Pressable>
-                      ) : (
-                        <Pressable onPress={createAccount}>
-                          <Text style={styles.link}>Сначала добавьте хотя бы один счет</Text>
-                        </Pressable>
-                      )}
-                    </>
-                  )}
                   {/* ДАТА */}
                   <Text style={styles.inputLabel}>
                     Дата операции
@@ -368,7 +345,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                     placeholderTextColor="rgba(118, 112, 112, 0.5)"
                   />
 
-                  {!posted && (
+                  {!isFact && !posted && (
                     <>
                       <Text style={styles.inputLabel}>
                         Регулярность
@@ -376,9 +353,9 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
 
                       <Pressable
                         style={styles.dropdownInput}
-                        onPress={() =>
-                          setIsRegularityOpen(!isRegularityOpen)
-                        }
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: regularityPicker === 'list' }}
+                        onPress={() => setRegularityPicker(regularityPicker === 'list' ? null : 'list')}
                       >
                         <Text style={[styles.inputText, { flexShrink: 1 }]} numberOfLines={1}>
                           {recurrenceLabel(recurrence, date)}
@@ -391,14 +368,37 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                         />
                       </Pressable>
 
-                      {isFact && repeats(recurrence) && (
-                        <Text style={styles.inputLabel}>
-                          {editing && !scheduleEdit ? 'Сохраненная операция останется без изменений. ' : ''}
-                          Суммы учитываются только после подтверждения в ячейке таблицы.
-                        </Text>
+                      {regularityPicker === 'list' && (
+                        <View style={styles.dropdownList}>
+                          {regularityOptions.map(option => (
+                            <Pressable
+                              key={option}
+                              style={styles.dropdownItem}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: option === (recurrence.custom ? 'custom' : recurrence.frequency) }}
+                              onPress={() => {
+                                if (option === 'custom') {
+                                  setRegularityPicker('custom');
+                                  return;
+                                }
+                                setRecurrence({ custom: false, frequency: option, interval: 1 });
+                                setRegularityPicker(null);
+                                setError('');
+                              }}
+                            >
+                              <Text style={styles.inputText}>
+                                {option === 'custom' ? 'Настроить самостоятельно' : frequencies[option]}
+                              </Text>
+                              {option === 'custom' && (
+                                <Image source={iconChevronRight} style={styles.chevronIcon} resizeMode="contain" />
+                              )}
+                            </Pressable>
+                          ))}
+                        </View>
                       )}
-                    </>
-                  )}
+                      {!recurrence.custom && (recurrence.frequency === 'monthly' || recurrence.frequency === 'yearly') && (
+                        <Text style={styles.inputLabel}>Если выбранной даты нет в месяце, повторение пропускается.</Text>
+                      )}
                       <Text style={styles.inputLabel}>
                         Уведомления
                       </Text>
@@ -423,6 +423,8 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
 
                   {notifications?.enabled && !notificationAvailable && (
                     <Text style={styles.errorText}>Системные напоминания недоступны в этой сборке.</Text>
+                  )}
+                    </>
                   )}
                   {/* СУММА */}
                   <Text style={styles.inputLabel}>
@@ -495,19 +497,15 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
         <SelectModal visible={isPlanOpen} title="Выберите план" items={plans}
           selectedKey={planId} getKey={item => item.id} getLabel={item => item.name}
           onSelect={item => { setPlanId(item.id); setError(''); }} onClose={() => setIsPlanOpen(false)} />
-        <SelectModal visible={isAccountOpen} title="Выберите счет" items={accounts}
-          selectedKey={accountId} getKey={item => item.id}
-          getLabel={item => `${item.title} · ${formatAccountBalance(item.balanceKopecks)}`}
-          create={{ label: 'Добавить счет', onPress: createAccount }}
-          onSelect={item => { setAccountId(item.id); setError(''); }} onClose={() => setIsAccountOpen(false)} />
         <SelectModal visible={isArticleOpen} title={chooseLabel} items={articleOptions}
           selectedKey={selectedId} getKey={item => item.id}
           getLabel={item => `${item.name} · ${articleLabels[item.type]}`}
           emptyText="Сначала добавьте статью"
           create={{ label: 'Добавить статью', onPress: createCategory }}
           onSelect={item => { if (item.id !== selectedId) setRate(''); setSelectedId(item.id); setError(''); }} onClose={() => setIsArticleOpen(false)} />
-        <RecurrenceModal visible={isRegularityOpen} value={recurrence} startDate={parseDate(date)}
-          onClose={() => setIsRegularityOpen(false)} onSave={rule => {
+        <RecurrenceModal visible={regularityPicker === 'custom'} value={recurrence} startDate={parseDate(date)}
+          onClose={() => setRegularityPicker(null)} onSave={rule => {
+            setError('');
             setRecurrence(rule);
             if (rule.custom) setDate(displayDate(rule.startDate));
           }} />
@@ -687,6 +685,26 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
     color: '#000000',
+  },
+
+  dropdownList: {
+    backgroundColor: '#E5F0ED',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#116F63',
+    marginBottom: 16,
+    overflow: 'hidden',
+  },
+
+  dropdownItem: {
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(0,0,0,0.05)',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
 
   notificationBox: {

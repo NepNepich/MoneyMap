@@ -48,7 +48,7 @@ export function exportData(state: Snapshot, year: number, kind: Dataset, format:
     for (const op of entries) {
       const adjustment = op.type === 'adjustment';
       const label = adjustment ? 'Сверка баланса' : op.action ? actionLabels[op.action] : op.type === 'income' ? 'Доход' : 'Расход';
-      rows.push([op.date, label, op.isFact ? accounts.get(op.accountId) ?? '' : '',
+      rows.push([op.date, label, op.accountId ? accounts.get(op.accountId) ?? '' : '',
         adjustment ? 'Сверка баланса' : articles.get(op.articleId) ?? '', op.amount.replace('.', ','), 'RUB',
         op.comment, op.interestKopecks ? formatKopecks(op.interestKopecks).replace('.', ',') : '',
         facts ? 'Факт' : 'План', facts ? '' : plan?.name ?? '']);

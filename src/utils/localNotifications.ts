@@ -77,7 +77,7 @@ export function syncNotifications(operations: Operation[], schedules: Schedule[]
   const service = driver;
   queue = queue.then(async () => {
     if (version !== current) return;
-    const { desired, noFuture, invalidTime } = remindersFor([...operations, ...schedules], new Date());
+    const { desired, noFuture, invalidTime } = remindersFor(operations.filter(op => !op.isFact), new Date());
     const errors = await reconcileReminders(service, desired);
     if (invalidTime) errors.push('Некоторые напоминания пропущены из-за перевода часов.');
     if (noFuture) errors.push('Для разового напоминания нет будущей даты в выбранном диапазоне.');

@@ -12,4 +12,9 @@ export const financeStorage: FinanceStorage = {
     window.localStorage.setItem(key, value);
     previous = value;
   },
+  clear() {
+    if (window.localStorage.getItem(key) !== previous) throw new Error('Состояние изменилось');
+    window.localStorage.removeItem(key);
+    previous = null;
+  },
 };

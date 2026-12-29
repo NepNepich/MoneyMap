@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { CalendarModal } from '../components/ui/CalendarModal';
+import { ConfirmModal } from '../components/ui/ConfirmModal';
 import { ViewTypeModal } from '../components/ui/ViewTypeModal';
 import { SelectModal } from '../components/ui/SelectModal';
 import { IconButton } from '../components/ui/IconButton';
@@ -18,13 +19,13 @@ export function SettingsScreen() {
   const router = useRouter();
   const goBack = () => router.canGoBack() ? router.back() : router.replace('/');
   const { openMenu } = useMenu();
-  const { preferences, savePreferences, plans, activePlanId, getPlan, selectPlan } = useOperations();
-  const [dialog, setDialog] = useState<'date' | 'view' | 'plan' | null>(null);
+  const { preferences, savePreferences, plans, activePlanId, getPlan, selectPlan, resetData } = useOperations();
+  const [dialog, setDialog] = useState<'date' | 'view' | 'plan' | 'reset' | null>(null);
   const [error, setError] = useState('');
   const date = preferences.startDate ?? localDateKey(new Date());
   const close = () => setDialog(null);
 
-  function field(key: NonNullable<typeof dialog>, title: string, value: string) {
+  function field(key: 'date' | 'view' | 'plan', title: string, value: string) {
     return (
       <View>
         <Text style={styles.label}>{title}</Text>
@@ -57,8 +58,16 @@ export function SettingsScreen() {
           <Pressable accessibilityRole="button" style={styles.button} onPress={goBack}>
             <Text style={styles.value}>Назад</Text>
           </Pressable>
+          <Pressable accessibilityRole="button" style={styles.reset}
+            onPress={() => { setError(''); setDialog('reset'); }}>
+            <Text style={styles.resetText}>Сбросить все данные</Text>
+          </Pressable>
         </ScrollView>
       </SafeAreaView>
+      <ConfirmModal visible={dialog === 'reset'} title="Сбросить все данные?"
+        message="С этого устройства будут удалены счета, операции, ваши категории, планы и напоминания MoneyMap. Настройки вернутся к исходным. Отменить удаление нельзя."
+        destructive confirmText="Удалить всё" onCancel={close}
+        onConfirm={() => { close(); setError(resetData() ?? ''); }} />
       <CalendarModal visible={dialog === 'date'} value={parseDate(date)} onClose={close}
         onSave={day => setError(savePreferences({ startDate: localDateKey(day) }) ?? '')} />
       <ViewTypeModal visible={dialog === 'view'} currentValue={preferences.viewType} onClose={close}
@@ -85,6 +94,9 @@ const styles = StyleSheet.create({
   chevron: { width: 24, height: 24 },
   icon: { width: 24, height: 24, tintColor: '#116F63' },
   note: { color: '#FFF', fontSize: 15, lineHeight: 21 },
+  reset: { minHeight: 52, borderRadius: 16, padding: 12, marginBottom: 24,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFF3F3' },
+  resetText: { color: '#A52B33', fontSize: 16, fontWeight: '600' },
   error: { padding: 12, color: '#BD4E4E', backgroundColor: '#FFF', borderRadius: 8, marginTop: 12 },
   button: { minHeight: 64, borderRadius: 16, marginVertical: 24, padding: 12,
     alignItems: 'center', justifyContent: 'center', backgroundColor: '#E5F0ED' },

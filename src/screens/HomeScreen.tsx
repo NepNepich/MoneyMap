@@ -15,7 +15,6 @@ const cardImg = require('../assets/card.png');
 const barsImg = require('../assets/bars.png');
 
 const mainButtons = [
-  { id: 'add-article', label: 'Добавить статью' },
   { id: 'add-operation', label: 'Добавить операцию' },
   { id: 'table', label: 'Таблица' },
 ];
@@ -31,8 +30,6 @@ export const HomeScreen: React.FC = () => {
 
   // Действия кнопок
   const actions = {
-    'add-article': () => router.push('/add-category'),
-
     'add-operation': () => {
       setIsAddOperationVisible(true);
     },
@@ -56,7 +53,7 @@ export const HomeScreen: React.FC = () => {
 
         {/* ШАПКА */}
         <View style={styles.header}>
-          <Text style={styles.title}>ФинСервис</Text>
+          <Text style={styles.title}>Money Map</Text>
           <IconButton onPress={openMenu} />
         </View>
 
@@ -92,6 +89,7 @@ export const HomeScreen: React.FC = () => {
 
       {/* МОДАЛЬНОЕ ОКНО ДОБАВЛЕНИЯ ОПЕРАЦИИ */}
       <AddOperationModal
+        initialType="expense"
         visible={isAddOperationVisible}
         onClose={() => setIsAddOperationVisible(false)}
       />

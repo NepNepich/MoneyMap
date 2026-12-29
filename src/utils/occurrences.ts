@@ -34,6 +34,15 @@ export function scheduleError(date: string, rule?: RecurrenceRule, settings?: No
   return null;
 }
 
+export function scheduleSaveError(date: string, rule?: RecurrenceRule, settings?: NotificationSettings) {
+  const error = scheduleError(date, rule, settings);
+  if (error || !rule?.custom || rule.end.kind !== 'date') return error;
+
+  // Ищем только первое событие в пределах выбранных дат.
+  const dates = occurrenceDates(date, { ...rule, end: { kind: 'count', occurrenceCount: 1 } }, date, rule.end.endDate);
+  return dates.length ? null : 'В выбранном периоде нет ни одной даты повторения';
+}
+
 export const repeats = (rule?: RecurrenceRule) => !!rule && rule.frequency !== 'none';
 export const occurrenceId = (id: string, date: string) => id + '@' + date;
 

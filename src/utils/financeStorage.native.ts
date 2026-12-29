@@ -3,6 +3,7 @@ import type { FinanceStorage } from './finance';
 
 const snapshot = () => new File(Paths.document, 'moneymap.finance.v1.json');
 const backup = () => new File(Paths.document, 'moneymap.finance.v1.bak');
+const temporary = () => new File(Paths.document, 'moneymap.finance.v1.tmp');
 
 export const financeStorage: FinanceStorage = {
   read() {
@@ -12,7 +13,7 @@ export const financeStorage: FinanceStorage = {
   },
   write(value) {
     const file = snapshot();
-    const pending = new File(Paths.document, 'moneymap.finance.v1.tmp');
+    const pending = temporary();
     pending.writeSync(value);
     if (file.exists) file.moveSync(backup(), { overwrite: true });
     try {
@@ -20,6 +21,12 @@ export const financeStorage: FinanceStorage = {
     } catch (error) {
       if (backup().exists) backup().moveSync(snapshot(), { overwrite: true });
       throw error;
+    }
+  },
+  clear() {
+    // Удаляем основной файл последним, чтобы read() не восстановил старую копию.
+    for (const file of [temporary(), backup(), snapshot()]) {
+      if (file.exists) file.delete();
     }
   },
 };

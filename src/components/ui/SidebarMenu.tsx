@@ -10,6 +10,7 @@ interface SidebarMenuProps {
 
 const menuItems = [
   { id: 'accounts', label: 'Счета' },
+  { id: 'articles', label: 'Статьи' },
   { id: 'table', label: 'Таблица' },
   { id: 'balance', label: 'Сверка баланса' },
   { id: 'export', label: 'Экспорт/Импорт' },
