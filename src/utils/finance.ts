@@ -440,7 +440,9 @@ export function createFinance(initialArticles: Article[], storage?: FinanceStora
         return 'Проверьте дату получения';
       }
 
-      if (parseRate(article.rate) === null) {
+      // Для кредита ставка теперь необязательна — считаем её нулевой
+      const effectiveRate = article.type === 'credit' && !article.rate ? '0' : article.rate;
+      if (parseRate(effectiveRate) === null) {
         return 'Проверьте процентную ставку';
       }
 

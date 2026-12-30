@@ -133,8 +133,17 @@ export function tableCells(
   }
 
   for (const op of operations) {
-    if (op.isFact !== fact || (!fact && op.planId !== planId)) continue;
-
+    // В режиме "Факт" показываем только факты (без изменений)
+    if (fact && !op.isFact) continue;
+    
+    // В режиме "План" показываем:
+    // 1. Плановые операции для текущего плана
+    // 2. Фактические операции (чтобы видеть, что уже выполнено)
+    if (!fact) {
+      if (!op.isFact && op.planId !== planId) continue; // плановые — только для текущего плана
+      // фактические пропускаем все (они покажут, что уже сделано)
+    }
+    
     if (!op.isFact && op.type && repeats(op.recurrence)) {
       for (const date of occurrenceDates(op.date, op.recurrence, from, to)) {
         place({ ...op, date, occurrenceId: occurrenceId(op.id, date) });

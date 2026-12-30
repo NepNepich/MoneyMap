@@ -48,7 +48,9 @@ export function ArticleDetailsModal({ articleId, onClose }: Props) {
                   {article.type === 'credit' ? 'Начальная задолженность' : 'Начальная сумма'}
                   {'\n'}{formatKopecks(article.initialKopecks).replace('.', ',')} ₽
                 </Text>
-                <Text style={styles.info}>Ставка {article.rate} %</Text>
+                {article.type === 'deposit' && article.rate !== undefined && (
+                  <Text style={styles.info}>Ставка {article.rate}%</Text>
+                )}
                 {article.type === 'credit' && article.date && (
                   <Text style={styles.info}>Дата получения {article.date}</Text>
                 )}

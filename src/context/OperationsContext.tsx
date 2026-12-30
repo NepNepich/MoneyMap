@@ -43,8 +43,15 @@ export const toIsoDate = (
 function openFinance() {
   try {
     return createFinance(initialArticles, financeStorage);
-  } catch {
-    return null;
+  } catch (err) {
+    console.warn('[MoneyMap] createFinance failed, resetting storage', err);
+    try {
+      // Хранилище повреждено — сбрасываем к initialArticles
+      return resetFinance(initialArticles, financeStorage);
+    } catch (err2) {
+      console.error('[MoneyMap] reset also failed', err2);
+      return null;
+    }
   }
 }
 

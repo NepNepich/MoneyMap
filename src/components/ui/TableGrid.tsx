@@ -8,7 +8,7 @@ import { ArticleDetailsModal } from './ArticleDetailsModal';
 import type { TableRow } from '../../utils/articles';
 import { signedAmount, currentBalances, actionLabels } from '../../utils/operationTotals';
 import { localDateKey, displayDate } from '../../utils/schedule';
-import { formatKopecks } from '../../utils/money';
+import { formatKopecks, parseAmountToKopeyks } from '../../utils/money';
 
 import { useOperations } from '../../context/OperationsContext';
 import type { tableCells, tablePeriods, TableView } from '../../utils/table';
@@ -94,13 +94,17 @@ export const TableGrid: React.FC<TableGridProps> = ({
   }, [cell, row, article, articleMap, names, schedules, operations, isFact, planId]);
 
   // Цвет текста в зависимости от типа и значения
-  const getValueColor = (val: string, isPlan: boolean, type: TableRow['type']) => {
-    if (val === '—') return '#000000';
-    if (isPlan) return '#848080';
+const getValueColor = (val: string, hasFacts: boolean, type: TableRow['type']) => {
+  if (val === '—') return '#000000';
+  // Если в ячейке есть фактические операции — используем цвета факта
+  if (hasFacts) {
     if (type === 'expense' || type === 'header_expense' || type === 'interest') return '#BD4E4E';
     if (type === 'income' || type === 'header') return '#2D871F';
     return '#5063CA';
-  };
+  }
+  // Иначе — серый цвет для плановых операций
+  return '#848080';
+};
 
   const grid = useMemo(() => (
       <ScrollView showsVerticalScrollIndicator={false} style={styles.verticalScroll}>
@@ -165,7 +169,62 @@ export const TableGrid: React.FC<TableGridProps> = ({
                     {columns.map((col, colIndex) => {
                       const val = cells[colIndex].get(article.id)?.value ?? '—';
                       const pending = cells[colIndex].get(article.id)?.expected.length;
-                      const color = getValueColor(val, !isFact, article.type);
+                      const cell = cells[colIndex].get(article.id);
+                      const hasFacts = cell?.operations.some(op => op.isFact) ?? false;
+
+                      // Определяем строку баланса
+                      const isBalance = article.type === 'balance';
+
+                      // Находим строку доходов
+                      const incomeRow = rows.find(row => row.type === 'header');
+
+                      // Получаем доходы за текущий период
+                      const incomeValue = incomeRow
+                        ? cells[colIndex].get(incomeRow.id)?.value ?? '0,00'
+                        : '0,00';
+
+                      // Переводим значения в копейки
+                      const balanceKopecks = isBalance
+                        ? parseAmountToKopeyks(val)
+                        : null;
+
+                      const incomeKopecks = parseAmountToKopeyks(incomeValue);
+
+                      // Критический баланс:
+                      // 1. Баланс нулевой или отрицательный
+                      // 2. Баланс положительный, но меньше 10% от доходов
+                      const isCriticalBalance =
+                        isBalance &&
+                        balanceKopecks !== null &&
+                        (
+                          balanceKopecks <= 0 ||
+                          (
+                            incomeKopecks !== null &&
+                            incomeKopecks > 0 &&
+                            balanceKopecks * 10 < incomeKopecks
+                          )
+                        );
+
+                      // Положительный баланс выше критического порога
+                      const isPositiveBalance =
+                        isBalance &&
+                        balanceKopecks !== null &&
+                        balanceKopecks > 0 &&
+                        !isCriticalBalance;
+
+                      // Цвет текста
+                      const color = isCriticalBalance
+                        ? '#E92024'
+                        : isPositiveBalance
+                          ? '#27ac44'
+                          : getValueColor(val, hasFacts, article.type);
+
+                      // Цвет фона
+                      const balanceBackground = isCriticalBalance
+                        ? '#F9DCD4'
+                        : isPositiveBalance
+                          ? '#F0F9E1'
+                          : undefined;
 
                       return (
                         <Pressable
@@ -174,13 +233,28 @@ export const TableGrid: React.FC<TableGridProps> = ({
                           accessibilityLabel={`${article.name}, ${col.label.replace('\n', ' ')}, ${val}${pending ? ', ожидается: ' + pending : ''}`}
                           style={[
                             styles.cellValue,
-                            { width: dataColWidth, backgroundColor: isEven ? '#FFFFFF' : '#F3F9F3' },
-                            col.isSelected && styles.currentColumnCell
+                            {
+                              width: dataColWidth,
+                              backgroundColor: isEven ? '#FFFFFF' : '#F3F9F3',
+                            },
+                            col.isSelected && styles.currentColumnCell,
+                            balanceBackground && { backgroundColor: balanceBackground },
                           ]}
                           onPress={() => setSelected({ id: article.id, index: colIndex })}
                         >
-                          {!!pending && <Text style={{ position: 'absolute', top: 0, right: 3, color: '#116F63' }}>◷</Text>}
-                          <Text style={[styles.cellValueText, { color }]} numberOfLines={1} adjustsFontSizeToFit>{val}</Text>
+                          {!!pending && (
+                            <Text style={{ position: 'absolute', top: 0, right: 3, color: '#116F63' }}>
+                              ◷
+                            </Text>
+                          )}
+
+                          <Text
+                            style={[styles.cellValueText, { color }]}
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                          >
+                            {val}
+                          </Text>
                         </Pressable>
                       );
                     })}

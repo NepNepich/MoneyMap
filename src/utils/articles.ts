@@ -34,14 +34,26 @@ export function parseArticle(input: {
   const name = input.name.trim().replace(/\s+/g, ' ');
   if (!name) return 'Введите название статьи';
   if (type === 'income' || type === 'expense') return { type, name };
-
+  
   const initialKopecks = parseAmountToKopeyks(input.amount);
   if (initialKopecks === null || initialKopecks < 0) {
     return 'Введите сумму от 0 с точностью до копеек';
   }
-  const rate = parseRate(input.percent);
-  if (rate === null) return 'Введите неотрицательную ставку, например 12,5';
+
+  let rate: string | undefined;
+  const percentTrimmed = input.percent.trim();
+
+  if (type === 'credit' && percentTrimmed === '') {
+    // У кредита ставка необязательна — по умолчанию 0
+    rate = '0';
+  } else {
+    const parsed = parseRate(input.percent);
+    if (parsed === null) return 'Введите неотрицательную ставку, например 12,5';
+    rate = parsed;
+  }
+
   const terms = { name, initialKopecks, rate };
+
   if (type === 'deposit') return { type, ...terms };
   return { type, ...terms, date: date || undefined };
 }

@@ -129,7 +129,6 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
     }
     const day = parseDate(date);
     if (!day) return setError('Выберите дату операции');
-
     if (kind.action === 'pay' && (!validInterest || portion === null || portion < 0 || portion > kopecks)) {
       return setError('Укажите проценты от нуля до общей суммы платежа');
     }
@@ -150,6 +149,22 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
         : { ...fields, isFact: false, planId };
       if (scheduleEdit && editing && data.isFact) problem = updateSchedule(editing.id, data);
       else problem = editing ? updateOperation(editing.id, data) : addOperation(data);
+      
+      // Если создали операцию получения займа с датой погашения, создаем плановую операцию погашения
+      if (!problem && !editing && kind.action === 'get' && due) {
+        const repaymentData: PlannedOperation = {
+          type: 'credit',
+          action: 'pay',
+          articleId: selectedId,
+          amount: formatKopecks(kopecks),
+          date: due,
+          comment: `Погашение: ${comment || selectedArticle?.name || 'Кредит'}`,
+          interestKopecks: 0,
+          isFact: false,
+          planId: isFact ? activePlanId : planId,
+        };
+        problem = addOperation(repaymentData);
+      }
     } catch {
       problem = 'Не удалось сохранить операцию. Попробуйте еще раз';
     }
@@ -161,7 +176,6 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
     }
     onClose();
   };
-
   const createCategory = () => router.push({ pathname: '/add-category', params: { category: type } });
 
   // При переходе к созданию счета или статьи оставляем черновик смонтированным.
@@ -252,7 +266,7 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                   {terms && (
                     <Text style={styles.inputLabel}>
                       {terms.type === 'credit' ? 'Текущий долг' : 'На депозите'} · {formatAccountBalance(balances.get(terms.id) ?? 0)}
-                      {' · '}{terms.rate}%
+                      {terms.type === 'deposit' ? ` · ${terms.rate}%` : ''}
                     </Text>
                   )}
                   <Text style={styles.inputLabel}>Вид операции</Text>
@@ -313,24 +327,16 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                       resizeMode="contain"
                     />
                   </Pressable>
-
-                  {kind.action === 'get' && (
-                    <>
-                      <Text style={styles.inputLabel}>Ставка, %</Text>
-                      <TextInput style={styles.input} value={rate} onChangeText={setRate}
-                        keyboardType="decimal-pad" placeholder={terms?.rate ?? 'Ставка по кредиту'} />
-                      {!repeats(recurrence) && (
-                        <>
-                          <Text style={styles.inputLabel}>Дата погашения</Text>
-                          <Pressable style={styles.dateInput} onPress={() => setDueOpen(true)}>
-                            <Text style={styles.dateText}>{due ? displayDate(due) : 'Выберите дату'}</Text>
-                            <Image source={iconCalendarSmall} style={styles.smallIcon} />
-                          </Pressable>
-                          {!!due && <Pressable onPress={() => setDue('')}><Text style={styles.link}>Очистить дату</Text></Pressable>}
-                        </>
-                      )}
-                    </>
-                  )}
+                    {kind.action === 'get' && !repeats(recurrence) && (
+                      <>
+                        <Text style={styles.inputLabel}>Дата погашения</Text>
+                        <Pressable style={styles.dateInput} onPress={() => setDueOpen(true)}>
+                          <Text style={styles.dateText}>{due ? displayDate(due) : 'Выберите дату'}</Text>
+                          <Image source={iconCalendarSmall} style={styles.smallIcon} />
+                        </Pressable>
+                        {!!due && <Pressable onPress={() => setDue('')}><Text style={styles.link}>Очистить дату</Text></Pressable>}
+                      </>
+                    )}
                   {/* КОММЕНТАРИЙ */}
                   <Text style={styles.inputLabel}>
                     Комментарий
@@ -446,17 +452,6 @@ const OperationForm: React.FC<AddOperationModalProps> = ({
                     placeholderTextColor="rgba(118, 112, 112, 0.5)"
                   />
 
-                  {kind.action === 'pay' && (
-                    <>
-                      <Text style={styles.inputLabel}>Из них проценты, ₽</Text>
-                      <MoneyInput style={styles.input} value={interest} placeholder="0,00"
-                        onValidityChange={setValidInterest}
-                        onChangeText={text => { setInterest(text); setError(''); }} />
-                      {payment !== null && portion !== null && payment >= portion && (
-                        <Text style={styles.inputLabel}>Основной долг · {formatAccountBalance(payment - portion)}</Text>
-                      )}
-                    </>
-                  )}
                   {!!error && <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>}
                   {/* КНОПКИ */}
                   <View style={styles.actions}>

@@ -188,17 +188,14 @@ export const AddCategoryScreen: React.FC = () => {
           {activeTab === 'credit' && (
             <>
               <View style={styles.inputGroup}>
-                <Text style={styles.label}>Название кредита</Text>
+                <Text style={styles.label}>Название</Text>
                 <AppTextField placeholder="Введите название" value={name} onChangeText={setName} />
               </View>
+                    
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>Начальный долг</Text>
                 <MoneyInput placeholder="Введите сумму долга" keyboardType="decimal-pad" value={amount}
                   onValidityChange={setValidAmount} onChangeText={text => { setAmount(text); setError(''); }} />
-              </View>
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>Ставка, %</Text>
-                <AppTextField placeholder="Введите процент кредита" keyboardType="decimal-pad" value={percent} onChangeText={setPercent} />
               </View>
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>Дата получения</Text>
